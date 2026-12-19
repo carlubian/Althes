@@ -1,0 +1,14 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Folder Name="/src/">
+    <Project Path="src/Althes.Benchmarks/Althes.Benchmarks.csproj" />
+    <Project Path="src/Althes.Inference/Althes.Inference.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Althes.Inference.Tests/Althes.Inference.Tests.csproj" />
+  </Folder>
+</Solution>
