@@ -11,9 +11,12 @@
     <Project Path="src/Althes.Memory/Althes.Memory.csproj" />
     <Project Path="src/Althes.MemoryHarness/Althes.MemoryHarness.csproj" />
     <Project Path="src/Althes.Persistence/Althes.Persistence.csproj" />
+    <Project Path="src/Althes.Session/Althes.Session.csproj" />
+    <Project Path="src/Althes.SessionHarness/Althes.SessionHarness.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Althes.Inference.Tests/Althes.Inference.Tests.csproj" />
     <Project Path="tests/Althes.Memory.Tests/Althes.Memory.Tests.csproj" />
+    <Project Path="tests/Althes.Session.Tests/Althes.Session.Tests.csproj" />
   </Folder>
 </Solution>
