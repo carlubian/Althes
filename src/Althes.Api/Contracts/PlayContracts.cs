@@ -168,5 +168,8 @@ public sealed record TurnMetricsDto
     public int PromptTokens { get; init; }
     public int CachedPromptTokens { get; init; }
     public int CompletionTokens { get; init; }
+    public int CacheHitPercent { get; init; }
+    public long TimeToFirstTokenMs { get; init; }
+    public double CompletionTokensPerSecond { get; init; }
     public long DurationMs { get; init; }
 }

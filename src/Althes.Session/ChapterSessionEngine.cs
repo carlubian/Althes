@@ -835,6 +835,7 @@ public sealed class ChapterSessionEngine
             Model = options.Model,
             Messages = messages,
             Temperature = options.NarrationTemperature,
+            RepeatPenalty = options.NarrationRepeatPenalty,
             MaxTokens = options.NarrationMaxTokens,
             EnableThinking = options.EnableThinkingForNarration
         };

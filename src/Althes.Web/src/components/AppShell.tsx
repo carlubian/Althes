@@ -117,7 +117,7 @@ export function AppShell() {
               <h1>{pageMeta.title}</h1>
             </div>
             <div className="al-topbar__actions">
-              <span className="al-badge al-badge--aqua">Milestone 1 · Fase 4</span>
+              <span className="al-badge al-badge--aqua">Milestone 1</span>
             </div>
           </header>
 

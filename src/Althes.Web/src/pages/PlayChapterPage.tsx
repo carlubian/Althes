@@ -174,6 +174,7 @@ export function PlayChapterPage() {
     setIsOpeningChapter(true);
     setOpeningStreamText('');
     setLastCloseInfo(null);
+    setLastMetrics(null);
 
     try {
       await api.openChapterStream(
@@ -413,6 +414,7 @@ export function PlayChapterPage() {
       setState(reopenedState);
       setViewingChapterId(null);
       setLastCloseInfo(null);
+      setLastMetrics(null);
       setReopenConfirmOpen(false);
       notify('Último capítulo reabierto. Se revirtieron sus cambios en memoria.', 'success');
     } catch (err) {
@@ -568,7 +570,14 @@ export function PlayChapterPage() {
             <div className="al-row" style={{ gap: 8 }}>
               {lastMetrics && lastMetrics.promptTokens > 0 && (
                 <span className="al-field__hint">
-                  Último turno: {Math.round((lastMetrics.cachedPromptTokens / Math.max(1, lastMetrics.promptTokens)) * 100)}% caché KV ·{' '}
+                  Último turno: {lastMetrics.cacheHitPercent}% caché KV
+                  {lastMetrics.timeToFirstTokenMs > 0
+                    ? ` · ${(lastMetrics.timeToFirstTokenMs / 1000).toFixed(1)}s TTFT`
+                    : ''}
+                  {lastMetrics.completionTokensPerSecond > 0
+                    ? ` · ${lastMetrics.completionTokensPerSecond.toFixed(1)} tok/s`
+                    : ''}
+                  {' · '}
                   {(lastMetrics.durationMs / 1000).toFixed(1)}s
                 </span>
               )}

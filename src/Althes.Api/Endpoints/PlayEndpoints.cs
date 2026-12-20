@@ -920,11 +920,23 @@ public static class PlayEndpoints
         IsNearLimit = b.IsNearLimit
     };
 
-    private static TurnMetricsDto MapMetrics(LlmMetrics m) => new()
+    private static TurnMetricsDto MapMetrics(LlmMetrics m)
     {
-        PromptTokens = m.PromptTokens,
-        CachedPromptTokens = m.CachedPromptTokens,
-        CompletionTokens = m.CompletionTokens,
-        DurationMs = (long)m.TotalDurationMs
-    };
+        // In llama.cpp timings, PromptTokens (prompt_n) is newly evaluated tokens and CachedPromptTokens (cache_n) is reused tokens.
+        int totalPrompt = m.PromptTokens + m.CachedPromptTokens;
+        int cachePct = totalPrompt > 0
+            ? Math.Clamp((int)Math.Round((double)m.CachedPromptTokens / totalPrompt * 100.0), 0, 100)
+            : 0;
+
+        return new TurnMetricsDto
+        {
+            PromptTokens = totalPrompt,
+            CachedPromptTokens = m.CachedPromptTokens,
+            CompletionTokens = m.CompletionTokens,
+            CacheHitPercent = cachePct,
+            TimeToFirstTokenMs = (long)Math.Round(m.TimeToFirstTokenMs),
+            CompletionTokensPerSecond = Math.Round(m.CompletionTokensPerSecond, 1),
+            DurationMs = (long)Math.Round(m.TotalDurationMs)
+        };
+    }
 }

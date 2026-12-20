@@ -320,6 +320,9 @@ export interface TurnMetricsDto {
   promptTokens: number;
   cachedPromptTokens: number;
   completionTokens: number;
+  cacheHitPercent: number;
+  timeToFirstTokenMs: number;
+  completionTokensPerSecond: number;
   durationMs: number;
 }
 

@@ -491,6 +491,8 @@ $RECYCLE.BIN/
 # Frontend build output & local API data
 src/Althes.Web/dist/
 src/Althes.Api/data/
+backups/
+.althes-pids.json
 *.tsbuildinfo
 
 

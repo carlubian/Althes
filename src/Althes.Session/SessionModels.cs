@@ -10,6 +10,7 @@ public sealed record SessionOptions
     public int ChapterTokenBudget { get; init; } = 64_000;
     public double ContextWarningThresholdRatio { get; init; } = 0.80;
     public double NarrationTemperature { get; init; } = 0.75;
+    public double? NarrationRepeatPenalty { get; init; } = 1.05;
     public int NarrationMaxTokens { get; init; } = 900;
     public double SuggestionTemperature { get; init; } = 0.70;
     public int SuggestionMaxTokens { get; init; } = 256;

@@ -469,7 +469,7 @@ export function ChapterCloseReviewModal({
                             }
                           />
                           <Lock size={12} />
-                          <span>Marcar el nuevo hecho como secreto (`isSecret`)</span>
+                          <span>Marcar el nuevo hecho como secreto del narrador</span>
                         </label>
                       </div>
                     )}
@@ -480,7 +480,7 @@ export function ChapterCloseReviewModal({
           )}
 
           <div className="al-stack" style={{ gap: 10 }}>
-            <div className="al-row-between">
+            <div className="al-row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
               <span className="al-field__label">
                 Cambios visibles propuestos ({review.visibleChanges.length})
               </span>
@@ -547,9 +547,9 @@ export function ChapterCloseReviewModal({
                     )}
 
                     {ch.supportsTextEdit && !isRejected ? (
-                      <input
-                        type="text"
-                        className="al-input"
+                      <textarea
+                        rows={2}
+                        className="al-textarea"
                         value={st.editedText}
                         onChange={(e) =>
                           setChangeStates((prev) => ({
@@ -583,7 +583,7 @@ export function ChapterCloseReviewModal({
                           }
                         />
                         <Lock size={12} />
-                        <span>Guardar como secreto del narrador (`isSecret`)</span>
+                        <span>Guardar como secreto del narrador (solo visible en Gestionar historia)</span>
                       </label>
                     )}
                   </div>

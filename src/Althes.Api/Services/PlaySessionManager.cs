@@ -36,6 +36,7 @@ public sealed class PlaySessionManager
         return new Althes.Session.SessionOptions
         {
             Model = cfg.DefaultModel,
+            NarrationRepeatPenalty = cfg.NarrationRepeatPenalty,
             EnableThinkingForNarration = false,
             EnableThinkingForStructured = cfg.EnableThinkingForStructured
         };

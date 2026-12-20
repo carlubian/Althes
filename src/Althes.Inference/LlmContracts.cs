@@ -25,6 +25,7 @@ public sealed record LlmChatRequest
     public required string Model { get; init; }
     public required IReadOnlyList<LlmMessage> Messages { get; init; }
     public double Temperature { get; init; } = 0.7;
+    public double? RepeatPenalty { get; init; }
     public int MaxTokens { get; init; } = 1024;
     public int? NumCtx { get; init; }
     public string? JsonSchema { get; init; }

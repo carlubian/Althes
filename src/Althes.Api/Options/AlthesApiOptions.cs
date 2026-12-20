@@ -9,5 +9,6 @@ public sealed class AlthesApiOptions
     public string LlmProvider { get; set; } = "llama";
     public string LlmBaseUrl { get; set; } = "http://127.0.0.1:8080";
     public string DefaultModel { get; set; } = "qwen4-35b-a3b-uncensored";
+    public double? NarrationRepeatPenalty { get; set; } = 1.05;
     public bool EnableThinkingForStructured { get; set; } = false;
 }

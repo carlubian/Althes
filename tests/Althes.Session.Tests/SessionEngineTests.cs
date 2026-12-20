@@ -435,6 +435,26 @@ public sealed class SessionEngineTests : IAsyncLifetime
         Assert.DoesNotContain(factsAfterReopen, f => f.Text.Contains("cofre del muelle está vacío"));
     }
 
+    [Fact]
+    public void SuggestionEngine_ParseSuggestions_SplitsNumberedListsAndDeduplicates()
+    {
+        const string json = """
+            {
+              "suggestions": [
+                "1. Preguntar a Elena por el manifiesto 2. Inspeccionar la estantería trasera 3. Salir al muelle",
+                "1. Preguntar a Elena por el manifiesto 2. Inspeccionar la estantería trasera 3. Salir al muelle"
+              ]
+            }
+            """;
+
+        var parsed = SuggestionEngine.ParseSuggestions(json);
+
+        Assert.Equal(3, parsed.Count);
+        Assert.Equal("Preguntar a Elena por el manifiesto", parsed[0]);
+        Assert.Equal("Inspeccionar la estantería trasera", parsed[1]);
+        Assert.Equal("Salir al muelle", parsed[2]);
+    }
+
     private sealed class MockLlmProvider : ILlmProvider
     {
         private int _narrationCount;

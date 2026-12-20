@@ -1,11 +1,17 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Althes.Domain;
 using Althes.Inference;
 
 namespace Althes.Session;
 
-public sealed class SuggestionEngine
+public sealed partial class SuggestionEngine
 {
+    [GeneratedRegex(@"(?:^|\s)\d+[\.\)]\s+", RegexOptions.CultureInvariant)]
+    private static partial Regex NumberedListSplitRegex();
+
+    [GeneratedRegex(@"^\s*(?:[-•*]|\d+[\.\)])\s+", RegexOptions.CultureInvariant)]
+    private static partial Regex LeadingBulletRegex();
     public const string SuggestionsJsonSchema = """
         {
           "type": "object",
@@ -74,17 +80,35 @@ public sealed class SuggestionEngine
                 return [];
 
             var list = new List<string>(3);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
             foreach (var item in arr.EnumerateArray())
             {
-                if (item.ValueKind == JsonValueKind.String)
+                if (item.ValueKind != JsonValueKind.String)
+                    continue;
+
+                var raw = item.GetString()?.Trim();
+                if (string.IsNullOrWhiteSpace(raw))
+                    continue;
+
+                // Handle models that occasionally pack "1. ... 2. ... 3. ..." into one array entry
+                var parts = NumberedListSplitRegex().Matches(raw).Count >= 2
+                    ? NumberedListSplitRegex().Split(raw)
+                    : [raw];
+
+                foreach (var part in parts)
                 {
-                    var text = item.GetString()?.Trim();
-                    if (!string.IsNullOrWhiteSpace(text))
-                        list.Add(text);
+                    var cleaned = LeadingBulletRegex().Replace(part.Trim(), string.Empty).Trim();
+                    if (!string.IsNullOrWhiteSpace(cleaned) && seen.Add(cleaned))
+                    {
+                        list.Add(cleaned);
+                        if (list.Count == 3)
+                            return list;
+                    }
                 }
             }
 
-            return list.Take(3).ToList();
+            return list;
         }
         catch (JsonException)
         {
