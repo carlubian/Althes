@@ -337,6 +337,311 @@ public sealed class ChapterSessionEngine
         return toDiscard.Count;
     }
 
+    public async Task<ChapterReviewDraft> PrepareChapterCloseAsync(
+        ChapterSessionState session,
+        bool generateClosingScene = false,
+        bool runSemanticContradictionCheck = true,
+        Func<LlmStreamChunk, Task>? onClosingChunk = null,
+        Func<string, Task>? onStatus = null,
+        CancellationToken ct = default)
+    {
+        if (session.Chapter.Status != ChapterStatus.Open)
+            throw new InvalidOperationException("Chapter is already closed.");
+
+        _coordinator.CancelBackgroundWork();
+
+        string? closingText = null;
+        if (generateClosingScene)
+        {
+            if (onStatus is not null)
+                await onStatus("Generando escena de cierre del capítulo...");
+
+            bool isEs = ChapterPromptBuilder.IsSpanish(session.Story.Language);
+            var closePrompt = isEs
+                ? "Cierra este capítulo con una breve escena final atmosférica que recoja el punto en que queda la historia, sin decidir nuevas acciones del protagonista."
+                : "Close this chapter with a brief atmospheric closing scene capturing where the story stands, without deciding new actions for the protagonist.";
+
+            var privateNote = session.Options.EnablePrivateNote
+                ? _promptBuilder.BuildPrivateNote(session.Story.Language, session.Chapter.Number, session.Goals, session.MemorySelection.SecretFacts, [])
+                : null;
+
+            var messages = _promptBuilder.BuildNarrationMessages(
+                session.FixedSystemPrefix,
+                session.ActiveTurns,
+                closePrompt,
+                session.Story.Language,
+                privateNote);
+
+            var (text, _) = await StreamNarrationAsync(messages, session.Options, onClosingChunk, ct);
+            closingText = text.Trim();
+
+            int nextTurnNumber = session.ActiveTurns.Count == 0
+                ? 1
+                : Math.Max(1, session.ActiveTurns.Max(t => t.TurnNumber) + 1);
+
+            var closingTurn = new Turn
+            {
+                Id = $"turn-{Guid.NewGuid():N}"[..15],
+                ChapterId = session.Chapter.Id,
+                TurnNumber = nextTurnNumber,
+                PlayerText = isEs ? "[Cierre del capítulo]" : "[Chapter closing]",
+                NarratorText = closingText,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            await _repo.SaveTurnAsync(closingTurn, ct);
+            session.ActiveTurns.Add(closingTurn);
+        }
+
+        var coordinatedLlm = new CoordinatedLlmProvider(_coordinator, InferencePriority.Foreground);
+        var pipeline = new ChapterMemoryPipeline(_repo, coordinatedLlm, _tokenEstimator);
+
+        var extractionDraft = await pipeline.ExtractAndValidateChapterAsync(
+            session.Story.Id,
+            session.Chapter,
+            session.ActiveTurns,
+            session.Options.Model,
+            runSemanticContradictionCheck: runSemanticContradictionCheck,
+            enableThinking: session.Options.EnableThinkingForStructured,
+            onStatus: onStatus,
+            ct: ct);
+
+        var visiblePending = extractionDraft.Validation.ValidatedChanges
+            .Where(c => !c.IsSecret && !c.AffectsGoal && c.ValidationStatus == ValidationStatus.Valid)
+            .ToList();
+
+        var visibleConflicts = extractionDraft.Validation.DetectedConflicts
+            .Where(c => !c.IsHidden)
+            .ToList();
+
+        return new ChapterReviewDraft
+        {
+            Chapter = session.Chapter,
+            ClosingNarrationText = closingText,
+            ChapterSummary = extractionDraft.Extraction.ChapterSummary,
+            ExtractionDraft = extractionDraft,
+            VisiblePendingChanges = visiblePending,
+            VisibleConflicts = visibleConflicts,
+            HiddenChangeCount = extractionDraft.Validation.HiddenChangeCount,
+            HiddenConflictCount = extractionDraft.Validation.HiddenConflictCount
+        };
+    }
+
+    public async Task<ChapterCloseResult> CommitChapterCloseAsync(
+        ChapterSessionState session,
+        ChapterReviewDraft draft,
+        string? chapterSummaryOverride = null,
+        IReadOnlyList<VisibleChangeDecision>? changeDecisions = null,
+        IReadOnlyList<VisibleConflictDecision>? conflictDecisions = null,
+        CancellationToken ct = default)
+    {
+        if (session.Chapter.Status != ChapterStatus.Open)
+            throw new InvalidOperationException("Chapter is already closed.");
+        if (!string.Equals(session.Chapter.Id, draft.Chapter.Id, StringComparison.Ordinal))
+            throw new InvalidOperationException("Review draft does not match the active chapter.");
+
+        var changeDecisionMap = (changeDecisions ?? [])
+            .ToDictionary(d => d.ChangeId, StringComparer.Ordinal);
+        var conflictDecisionMap = (conflictDecisions ?? [])
+            .ToDictionary(d => d.ConflictId, StringComparer.Ordinal);
+
+        // Enforce that every visible conflict is resolved before closing
+        foreach (var vc in draft.VisibleConflicts)
+        {
+            if (!conflictDecisionMap.TryGetValue(vc.Id, out var dec) || dec.Resolution == ConflictResolutionStatus.Open)
+                throw new InvalidOperationException($"Visible conflict '{vc.Id}' must be resolved before closing the chapter.");
+        }
+
+        var finalizedChanges = new List<ProposedChange>(draft.ExtractionDraft.Validation.ValidatedChanges.Count + draft.VisibleConflicts.Count);
+
+        foreach (var ch in draft.ExtractionDraft.Validation.ValidatedChanges)
+        {
+            if (ch.ValidationStatus != ValidationStatus.Valid)
+            {
+                finalizedChanges.Add(ch);
+                continue;
+            }
+
+            if (ch.IsSecret || ch.AffectsGoal)
+            {
+                // Hidden/goal changes are auto-accepted silently without spoiling the player
+                finalizedChanges.Add(ch with { ReviewStatus = ReviewStatus.Accepted });
+                continue;
+            }
+
+            if (changeDecisionMap.TryGetValue(ch.Id, out var decision))
+            {
+                if (decision.Decision == ReviewStatus.Rejected)
+                {
+                    finalizedChanges.Add(ch with { ReviewStatus = ReviewStatus.Rejected });
+                }
+                else
+                {
+                    var updated = ApplyVisibleChangeEdits(ch, decision);
+                    finalizedChanges.Add(updated);
+                }
+            }
+            else
+            {
+                // Default 1-click accept for visible valid changes
+                finalizedChanges.Add(ch with { ReviewStatus = ReviewStatus.Accepted });
+            }
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var finalizedConflicts = new List<StoryConflict>(draft.ExtractionDraft.Validation.DetectedConflicts.Count);
+
+        foreach (var conflict in draft.ExtractionDraft.Validation.DetectedConflicts)
+        {
+            if (conflict.IsHidden)
+            {
+                finalizedConflicts.Add(conflict);
+                continue;
+            }
+
+            var dec = conflictDecisionMap[conflict.Id];
+            finalizedConflicts.Add(conflict with
+            {
+                ResolutionStatus = dec.Resolution,
+                ResolvedAt = now
+            });
+
+            if (dec.Resolution == ConflictResolutionStatus.AcceptProposed)
+            {
+                var existingFact = await _repo.GetFactAsync(conflict.ExistingFactId, ct);
+                var replacementText = string.IsNullOrWhiteSpace(dec.ReplacementText)
+                    ? conflict.ProposedText
+                    : dec.ReplacementText.Trim();
+                bool isSecret = dec.IsSecret ?? existingFact?.IsSecret ?? false;
+
+                var replacePayload = new ReplaceFactPayload
+                {
+                    TargetFactId = conflict.ExistingFactId,
+                    NewText = replacementText,
+                    Category = existingFact?.Category ?? FactCategory.State,
+                    Importance = existingFact?.Importance ?? Importance.Medium,
+                    IsSecret = isSecret,
+                    Subjects = existingFact?.Subjects ?? []
+                };
+
+                finalizedChanges.Add(new ProposedChange
+                {
+                    Id = $"{session.Chapter.Id}-res-{Guid.NewGuid():N}"[..Math.Min(session.Chapter.Id.Length + 13, 32)],
+                    ChapterId = session.Chapter.Id,
+                    SourceTurnNumber = session.ActiveTurns.Count > 0 ? session.ActiveTurns.Max(t => t.TurnNumber) : 0,
+                    ChangeType = ProposedChangeType.ReplaceFact,
+                    PayloadJson = JsonSerializer.Serialize(replacePayload, JsonOpts),
+                    IsSecret = isSecret,
+                    AffectsGoal = false,
+                    ValidationStatus = ValidationStatus.Valid,
+                    ReviewStatus = string.IsNullOrWhiteSpace(dec.ReplacementText) ? ReviewStatus.Accepted : ReviewStatus.Edited,
+                    CreatedAt = now
+                });
+            }
+        }
+
+        var finalSummary = string.IsNullOrWhiteSpace(chapterSummaryOverride)
+            ? draft.ChapterSummary
+            : chapterSummaryOverride.Trim();
+
+        var coordinatedLlm = new CoordinatedLlmProvider(_coordinator, InferencePriority.Foreground);
+        var pipeline = new ChapterMemoryPipeline(_repo, coordinatedLlm, _tokenEstimator);
+
+        var report = await pipeline.CommitChapterAsync(
+            session.Story.Id,
+            session.Chapter,
+            draft.ExtractionDraft,
+            finalSummary,
+            finalizedChanges,
+            finalizedConflicts,
+            ct);
+
+        var closedChapter = await _repo.GetChapterAsync(session.Chapter.Id, ct) ?? session.Chapter;
+        session.Chapter = closedChapter;
+        session.Goals = (await _repo.ListGoalsAsync(session.Story.Id, ct)).ToList();
+
+        return new ChapterCloseResult
+        {
+            Chapter = closedChapter,
+            ClosingNarrationText = draft.ClosingNarrationText,
+            ProcessingReport = report,
+            PendingVisibleChanges = [],
+            VisibleConflicts = finalizedConflicts.Where(c => !c.IsHidden).ToList(),
+            HiddenChangeCount = draft.HiddenChangeCount,
+            HiddenConflictCount = draft.HiddenConflictCount
+        };
+    }
+
+    private static ProposedChange ApplyVisibleChangeEdits(ProposedChange change, VisibleChangeDecision decision)
+    {
+        bool hasTextEdit = !string.IsNullOrWhiteSpace(decision.EditedText);
+        bool hasSecretEdit = decision.IsSecret.HasValue && decision.IsSecret.Value != change.IsSecret;
+
+        if (!hasTextEdit && !hasSecretEdit)
+            return change with { ReviewStatus = decision.Decision == ReviewStatus.Edited ? ReviewStatus.Edited : ReviewStatus.Accepted };
+
+        string newPayload = change.PayloadJson;
+        bool newIsSecret = decision.IsSecret ?? change.IsSecret;
+
+        switch (change.ChangeType)
+        {
+            case ProposedChangeType.AddFact:
+            {
+                var p = JsonSerializer.Deserialize<AddFactPayload>(change.PayloadJson, JsonOpts)!;
+                newPayload = JsonSerializer.Serialize(p with
+                {
+                    Text = hasTextEdit ? decision.EditedText!.Trim() : p.Text,
+                    IsSecret = newIsSecret
+                }, JsonOpts);
+                break;
+            }
+            case ProposedChangeType.ReplaceFact:
+            {
+                var p = JsonSerializer.Deserialize<ReplaceFactPayload>(change.PayloadJson, JsonOpts)!;
+                newPayload = JsonSerializer.Serialize(p with
+                {
+                    NewText = hasTextEdit ? decision.EditedText!.Trim() : p.NewText,
+                    IsSecret = newIsSecret
+                }, JsonOpts);
+                break;
+            }
+            case ProposedChangeType.AddEvent:
+            {
+                var p = JsonSerializer.Deserialize<AddEventPayload>(change.PayloadJson, JsonOpts)!;
+                newPayload = JsonSerializer.Serialize(p with
+                {
+                    Text = hasTextEdit ? decision.EditedText!.Trim() : p.Text,
+                    IsSecret = newIsSecret
+                }, JsonOpts);
+                break;
+            }
+            case ProposedChangeType.IntroduceCharacter:
+            {
+                var p = JsonSerializer.Deserialize<IntroduceCharacterPayload>(change.PayloadJson, JsonOpts)!;
+                newPayload = JsonSerializer.Serialize(p with
+                {
+                    ShortDescription = hasTextEdit ? decision.EditedText!.Trim() : p.ShortDescription
+                }, JsonOpts);
+                break;
+            }
+            case ProposedChangeType.IntroduceLocation:
+            {
+                var p = JsonSerializer.Deserialize<IntroduceLocationPayload>(change.PayloadJson, JsonOpts)!;
+                newPayload = JsonSerializer.Serialize(p with
+                {
+                    Description = hasTextEdit ? decision.EditedText!.Trim() : p.Description
+                }, JsonOpts);
+                break;
+            }
+        }
+
+        return change with
+        {
+            PayloadJson = newPayload,
+            IsSecret = newIsSecret,
+            ReviewStatus = ReviewStatus.Edited
+        };
+    }
+
     public async Task<ChapterCloseResult> CloseChapterAsync(
         ChapterSessionState session,
         bool generateClosingScene = false,

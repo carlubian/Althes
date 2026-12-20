@@ -2,9 +2,12 @@ import type {
   CastMemberDto,
   CastRole,
   CastStatus,
+  ChapterCloseReviewDto,
   CharacterDto,
   CharacterUpsertRequest,
+  CommitCloseChapterResponse,
   ConflictResolutionStatus,
+  ContextBudgetDto,
   FactCategory,
   FactDto,
   FactStatus,
@@ -15,7 +18,13 @@ import type {
   Importance,
   LocationDto,
   LocationUpsertRequest,
+  PlayChapterDetailDto,
+  PlayStateDto,
+  PlayTurnDto,
   Portrait,
+  ReviewChangeDecisionRequest,
+  ReviewConflictDecisionRequest,
+  RewindTurnsResponse,
   StoryConflictDto,
   StoryDto,
   StoryLocationDto,
@@ -23,6 +32,8 @@ import type {
   StoryOverviewDto,
   StorySummaryDto,
   SystemHealth,
+  TurnActionResponse,
+  TurnMetricsDto,
 } from './types';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -50,6 +61,81 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   return (await resp.json()) as T;
+}
+
+export interface SseHandlers {
+  onEvent: (event: string, data: unknown) => void;
+  signal?: AbortSignal;
+}
+
+async function postSse(path: string, body: unknown, { onEvent, signal }: SseHandlers): Promise<void> {
+  const resp = await fetch(`/api/v1${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (!resp.ok) {
+    let message = `Error HTTP ${resp.status}`;
+    try {
+      const errBody = await resp.json();
+      if (errBody?.error) message = errBody.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(message);
+  }
+
+  const reader = resp.body?.getReader();
+  if (!reader) return;
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const dispatchBlock = (block: string) => {
+    const lines = block.split(/\r?\n/);
+    let eventName = 'message';
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (dataLines.length === 0) return;
+    const raw = dataLines.join('\n');
+    let parsed: unknown = raw;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      // keep raw string
+    }
+    onEvent(eventName, parsed);
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sepIdx: number;
+    while ((sepIdx = buffer.search(/\r?\n\r?\n/)) !== -1) {
+      const block = buffer.slice(0, sepIdx);
+      const match = buffer.slice(sepIdx).match(/^\r?\n\r?\n/);
+      buffer = buffer.slice(sepIdx + (match ? match[0].length : 2));
+      if (block.trim().length > 0) {
+        dispatchBlock(block);
+      }
+    }
+  }
+
+  if (buffer.trim().length > 0) {
+    dispatchBlock(buffer);
+  }
 }
 
 export const api = {
@@ -255,4 +341,128 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  // ==========================================
+  // Phase 4: Interactive Play & Chapter Lifecycle
+  // ==========================================
+  getPlayState: (storyId: string) => request<PlayStateDto>(`/stories/${storyId}/play`),
+
+  getChapterTranscript: (storyId: string, chapterId: string) =>
+    request<PlayChapterDetailDto>(`/stories/${storyId}/play/chapters/${chapterId}`),
+
+  openChapterStream: (
+    storyId: string,
+    body: { title?: string; openingSituation?: string; generateOpeningScene: boolean },
+    handlers: {
+      onToken?: (delta: string) => void;
+      onState?: (state: PlayStateDto) => void;
+      onError?: (message: string) => void;
+      signal?: AbortSignal;
+    },
+  ) =>
+    postSse(`/stories/${storyId}/play/chapters/open`, body, {
+      signal: handlers.signal,
+      onEvent: (event, data) => {
+        if (event === 'token') handlers.onToken?.((data as { delta: string }).delta);
+        else if (event === 'state') handlers.onState?.(data as PlayStateDto);
+        else if (event === 'error') handlers.onError?.((data as { error: string }).error);
+      },
+    }),
+
+  submitTurnStream: (
+    storyId: string,
+    playerText: string,
+    handlers: {
+      onToken?: (delta: string) => void;
+      onTurn?: (payload: { turn: PlayTurnDto; budgetStatus: ContextBudgetDto; metrics: TurnMetricsDto }) => void;
+      onSuggestions?: (payload: { turnId: string; suggestions: string[] }) => void;
+      onError?: (message: string) => void;
+      signal?: AbortSignal;
+    },
+  ) =>
+    postSse(`/stories/${storyId}/play/turns/stream`, { playerText }, {
+      signal: handlers.signal,
+      onEvent: (event, data) => {
+        if (event === 'token') handlers.onToken?.((data as { delta: string }).delta);
+        else if (event === 'turn')
+          handlers.onTurn?.(data as { turn: PlayTurnDto; budgetStatus: ContextBudgetDto; metrics: TurnMetricsDto });
+        else if (event === 'suggestions')
+          handlers.onSuggestions?.(data as { turnId: string; suggestions: string[] });
+        else if (event === 'error') handlers.onError?.((data as { error: string }).error);
+      },
+    }),
+
+  editLastTurn: (storyId: string, narratorText: string) =>
+    request<TurnActionResponse>(`/stories/${storyId}/play/turns/last`, {
+      method: 'PUT',
+      body: JSON.stringify({ narratorText }),
+    }),
+
+  regenerateLastTurnStream: (
+    storyId: string,
+    handlers: {
+      onToken?: (delta: string) => void;
+      onTurn?: (payload: { turn: PlayTurnDto; budgetStatus: ContextBudgetDto; metrics: TurnMetricsDto }) => void;
+      onSuggestions?: (payload: { turnId: string; suggestions: string[] }) => void;
+      onError?: (message: string) => void;
+      signal?: AbortSignal;
+    },
+  ) =>
+    postSse(`/stories/${storyId}/play/turns/last/regenerate`, {}, {
+      signal: handlers.signal,
+      onEvent: (event, data) => {
+        if (event === 'token') handlers.onToken?.((data as { delta: string }).delta);
+        else if (event === 'turn')
+          handlers.onTurn?.(data as { turn: PlayTurnDto; budgetStatus: ContextBudgetDto; metrics: TurnMetricsDto });
+        else if (event === 'suggestions')
+          handlers.onSuggestions?.(data as { turnId: string; suggestions: string[] });
+        else if (event === 'error') handlers.onError?.((data as { error: string }).error);
+      },
+    }),
+
+  rewindToTurn: (storyId: string, targetTurnNumber: number) =>
+    request<RewindTurnsResponse>(`/stories/${storyId}/play/turns/rewind`, {
+      method: 'POST',
+      body: JSON.stringify({ targetTurnNumber }),
+    }),
+
+  prepareCloseChapterStream: (
+    storyId: string,
+    body: { generateClosingScene: boolean; runSemanticContradictionCheck: boolean },
+    handlers: {
+      onStatus?: (message: string) => void;
+      onToken?: (delta: string) => void;
+      onReview?: (review: ChapterCloseReviewDto) => void;
+      onError?: (message: string) => void;
+      signal?: AbortSignal;
+    },
+  ) =>
+    postSse(`/stories/${storyId}/play/chapters/close/prepare`, body, {
+      signal: handlers.signal,
+      onEvent: (event, data) => {
+        if (event === 'status') handlers.onStatus?.((data as { message: string }).message);
+        else if (event === 'token') handlers.onToken?.((data as { delta: string }).delta);
+        else if (event === 'review') handlers.onReview?.(data as ChapterCloseReviewDto);
+        else if (event === 'error') handlers.onError?.((data as { error: string }).error);
+      },
+    }),
+
+  getPendingCloseReview: (storyId: string) =>
+    request<ChapterCloseReviewDto>(`/stories/${storyId}/play/chapters/close/review`),
+
+  commitCloseChapter: (
+    storyId: string,
+    body: {
+      chapterSummary?: string;
+      changeDecisions: ReviewChangeDecisionRequest[];
+      conflictDecisions: ReviewConflictDecisionRequest[];
+    },
+  ) =>
+    request<CommitCloseChapterResponse>(`/stories/${storyId}/play/chapters/close/commit`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  reopenLatestChapter: (storyId: string) =>
+    request<PlayStateDto>(`/stories/${storyId}/play/chapters/reopen`, { method: 'POST' }),
 };

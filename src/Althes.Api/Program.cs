@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Althes.Api.Endpoints;
 using Althes.Api.Options;
+using Althes.Api.Services;
 using Althes.Domain;
 using Althes.Inference;
 using Althes.Memory;
@@ -57,11 +58,13 @@ builder.Services.AddSingleton<ILlmProvider>(sp =>
 builder.Services.AddSingleton<IInferenceCoordinator>(sp =>
     new LocalInferenceCoordinator(sp.GetRequiredService<ILlmProvider>()));
 
-// Memory & Session services (ready for Phase 3 goal generation and Phase 4 play endpoints)
+// Memory & Session services (Phase 3 goal generation + Phase 4 interactive play)
 builder.Services.AddSingleton<ITokenEstimator, HeuristicTokenEstimator>();
 builder.Services.AddSingleton<MemorySelector>();
 builder.Services.AddSingleton<ChapterPromptBuilder>();
 builder.Services.AddSingleton<StoryGoalGenerator>();
+builder.Services.AddSingleton<ChapterSessionEngine>();
+builder.Services.AddSingleton<PlaySessionManager>();
 
 var app = builder.Build();
 
@@ -78,6 +81,7 @@ api.MapSystemEndpoints();
 api.MapLibraryEndpoints();
 api.MapStoryEndpoints();
 api.MapManageStoryEndpoints();
+api.MapPlayEndpoints();
 
 // SPA fallback for built frontend when served from wwwroot
 app.MapFallbackToFile("index.html");

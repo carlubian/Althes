@@ -254,3 +254,138 @@ export interface GenerateStoryGoalsResponse {
   goals: GeneratedGoalDto[];
   model: string;
 }
+
+// ==========================================
+// Phase 4: Interactive Play & Chapter Lifecycle
+// ==========================================
+
+export type ProposedChangeType =
+  | 'AddFact'
+  | 'ReplaceFact'
+  | 'AddEvent'
+  | 'IntroduceCharacter'
+  | 'UpdateCastStatus'
+  | 'MergeCharacters'
+  | 'DiscoverLocation'
+  | 'IntroduceLocation'
+  | 'UpdateGoal'
+  | 'AddGoal';
+
+export type ReviewStatus = 'Pending' | 'Accepted' | 'Edited' | 'Rejected';
+
+export interface ContextBudgetDto {
+  estimatedUsedTokens: number;
+  chapterTokenBudget: number;
+  usageRatio: number;
+  isWarning: boolean;
+  isNearLimit: boolean;
+}
+
+export interface PlayTurnDto {
+  id: string;
+  turnNumber: number;
+  playerText: string;
+  narratorText: string;
+  suggestions: string[];
+  discardedReplyCount: number;
+  createdAt: string;
+}
+
+export interface PlayChapterDetailDto {
+  id: string;
+  number: number;
+  title: string;
+  status: ChapterStatus;
+  openingSituation: string;
+  summary: string;
+  turns: PlayTurnDto[];
+  createdAt: string;
+  closedAt: string | null;
+}
+
+export interface PlayStateDto {
+  story: StoryDto;
+  protagonist: CastMemberDto | null;
+  activeChapter: PlayChapterDetailDto | null;
+  chapters: SafeChapterSummaryDto[];
+  budgetStatus: ContextBudgetDto | null;
+  canReopenLatest: boolean;
+  nextChapterNumber: number;
+  llmReachable: boolean;
+  currentWorkload: string;
+  hasPendingReviewDraft: boolean;
+}
+
+export interface TurnMetricsDto {
+  promptTokens: number;
+  cachedPromptTokens: number;
+  completionTokens: number;
+  durationMs: number;
+}
+
+export interface TurnActionResponse {
+  turn: PlayTurnDto;
+  budgetStatus: ContextBudgetDto;
+}
+
+export interface RewindTurnsResponse {
+  discardedCount: number;
+  turns: PlayTurnDto[];
+  budgetStatus: ContextBudgetDto;
+}
+
+export interface ReviewVisibleChangeDto {
+  id: string;
+  sourceTurnNumber: number;
+  changeType: ProposedChangeType;
+  typeLabel: string;
+  displayText: string;
+  secondaryText: string | null;
+  supportsTextEdit: boolean;
+  supportsSecretToggle: boolean;
+  isSecret: boolean;
+  category: string | null;
+  importance: string | null;
+}
+
+export interface ReviewVisibleConflictDto {
+  id: string;
+  existingFactId: string;
+  existingFactText: string;
+  proposedText: string;
+  conflictReason: string;
+}
+
+export interface ChapterCloseReviewDto {
+  chapterId: string;
+  chapterNumber: number;
+  chapterTitle: string;
+  closingNarrationText: string | null;
+  chapterSummary: string;
+  visibleChanges: ReviewVisibleChangeDto[];
+  visibleConflicts: ReviewVisibleConflictDto[];
+  hiddenChangeCount: number;
+  hiddenConflictCount: number;
+}
+
+export interface ReviewChangeDecisionRequest {
+  changeId: string;
+  decision: ReviewStatus;
+  editedText?: string;
+  isSecret?: boolean;
+}
+
+export interface ReviewConflictDecisionRequest {
+  conflictId: string;
+  resolution: ConflictResolutionStatus;
+  replacementText?: string;
+  isSecret?: boolean;
+}
+
+export interface CommitCloseChapterResponse {
+  closedChapter: SafeChapterSummaryDto;
+  nextChapterNumber: number;
+  storySoFarPreview: string;
+  hiddenChangeCount: number;
+  hiddenConflictCount: number;
+}

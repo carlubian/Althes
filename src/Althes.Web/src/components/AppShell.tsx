@@ -35,6 +35,7 @@ export function AppShell() {
     const p = location.pathname;
     if (p.startsWith('/library/characters')) return { eyebrow: 'BIBLIOTECA', title: 'Personajes' };
     if (p.startsWith('/library/locations')) return { eyebrow: 'BIBLIOTECA', title: 'Localizaciones' };
+    if (p.includes('/play')) return { eyebrow: 'SESIÓN INTERACTIVA', title: 'Jugar capítulo' };
     if (p.includes('/manage')) return { eyebrow: 'INSPECTOR DE HISTORIA', title: 'Gestionar historia' };
     if (p.startsWith('/stories/')) return { eyebrow: 'HISTORIA', title: 'Resumen de historia' };
     if (p.startsWith('/stories')) return { eyebrow: 'NARRATIVA', title: 'Historias' };
@@ -116,7 +117,7 @@ export function AppShell() {
               <h1>{pageMeta.title}</h1>
             </div>
             <div className="al-topbar__actions">
-              <span className="al-badge al-badge--aqua">Milestone 1 · Fase 3</span>
+              <span className="al-badge al-badge--aqua">Milestone 1 · Fase 4</span>
             </div>
           </header>
 

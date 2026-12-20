@@ -81,3 +81,31 @@ public sealed record ChapterCloseResult
     public int HiddenChangeCount { get; init; }
     public int HiddenConflictCount { get; init; }
 }
+
+public sealed record ChapterReviewDraft
+{
+    public required Chapter Chapter { get; init; }
+    public string? ClosingNarrationText { get; init; }
+    public required string ChapterSummary { get; init; }
+    public required ChapterExtractionDraft ExtractionDraft { get; init; }
+    public IReadOnlyList<ProposedChange> VisiblePendingChanges { get; init; } = [];
+    public IReadOnlyList<StoryConflict> VisibleConflicts { get; init; } = [];
+    public int HiddenChangeCount { get; init; }
+    public int HiddenConflictCount { get; init; }
+}
+
+public sealed record VisibleChangeDecision
+{
+    public required string ChangeId { get; init; }
+    public ReviewStatus Decision { get; init; } = ReviewStatus.Accepted;
+    public string? EditedText { get; init; }
+    public bool? IsSecret { get; init; }
+}
+
+public sealed record VisibleConflictDecision
+{
+    public required string ConflictId { get; init; }
+    public ConflictResolutionStatus Resolution { get; init; }
+    public string? ReplacementText { get; init; }
+    public bool? IsSecret { get; init; }
+}

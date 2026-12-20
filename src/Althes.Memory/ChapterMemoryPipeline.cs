@@ -4,6 +4,14 @@ using Althes.Inference;
 
 namespace Althes.Memory;
 
+public sealed record ChapterExtractionDraft
+{
+    public required int ChapterNumber { get; init; }
+    public required string ChapterId { get; init; }
+    public required ChapterExtractionOutput Extraction { get; init; }
+    public required ValidationResult Validation { get; init; }
+}
+
 public sealed record ChapterProcessingReport
 {
     public required int ChapterNumber { get; init; }
@@ -38,14 +46,14 @@ public sealed class ChapterMemoryPipeline
         _selector = new MemorySelector(repo, tokenEstimator);
     }
 
-    public async Task<ChapterProcessingReport> ProcessChapterAsync(
+    public async Task<ChapterExtractionDraft> ExtractAndValidateChapterAsync(
         string storyId,
         Chapter chapter,
         IReadOnlyList<Turn> turns,
         string model,
         bool runSemanticContradictionCheck = true,
-        bool autoAcceptValidChanges = true,
         bool? enableThinking = false,
+        Func<string, Task>? onStatus = null,
         CancellationToken ct = default)
     {
         var story = await _repo.GetStoryAsync(storyId, ct)
@@ -60,8 +68,14 @@ public sealed class ChapterMemoryPipeline
         var goals = await _repo.ListGoalsAsync(storyId, ct);
         var activeFacts = await _repo.ListFactsAsync(storyId, activeOnly: true, ct);
 
+        if (onStatus is not null)
+            await onStatus("Extrayendo hechos, eventos y cambios del capítulo...");
+
         var extraction = await _extractor.ExtractAsync(
             story, chapter, turns, cast, locations, goals, activeFacts, model, enableThinking, ct);
+
+        if (onStatus is not null)
+            await onStatus("Validando coherencia de los cambios propuestos...");
 
         int maxTurn = turns.Count > 0 ? turns.Max(t => t.TurnNumber) : 0;
         var validation = _validator.ValidateDeterministic(
@@ -69,27 +83,39 @@ public sealed class ChapterMemoryPipeline
 
         if (runSemanticContradictionCheck)
         {
+            if (onStatus is not null)
+                await onStatus("Comprobando contradicciones con la memoria anterior...");
+
             validation = await _validator.CheckSemanticContradictionsAsync(
                 _llm, model, storyId, chapter.Id, validation, activeFacts, enableThinking, ct);
         }
 
-        var reviewedChanges = validation.ValidatedChanges
-            .Select(c =>
-            {
-                if (autoAcceptValidChanges && c.ValidationStatus == ValidationStatus.Valid && c.ReviewStatus == ReviewStatus.Pending)
-                    return c with { ReviewStatus = ReviewStatus.Accepted };
-                return c;
-            })
-            .ToList();
+        return new ChapterExtractionDraft
+        {
+            ChapterNumber = chapter.Number,
+            ChapterId = chapter.Id,
+            Extraction = extraction,
+            Validation = validation
+        };
+    }
 
-        await _repo.SaveProposedChangesAsync(reviewedChanges, ct);
+    public async Task<ChapterProcessingReport> CommitChapterAsync(
+        string storyId,
+        Chapter chapter,
+        ChapterExtractionDraft draft,
+        string chapterSummary,
+        IReadOnlyList<ProposedChange> finalizedChanges,
+        IReadOnlyList<StoryConflict> conflicts,
+        CancellationToken ct = default)
+    {
+        await _repo.SaveProposedChangesAsync(finalizedChanges, ct);
 
         await _repo.ApplyChapterChangesAsync(
             storyId,
             chapter.Id,
-            extraction.ChapterSummary,
-            reviewedChanges,
-            validation.DetectedConflicts,
+            chapterSummary,
+            finalizedChanges,
+            conflicts,
             ct);
 
         var nextMemory = await _selector.SelectForChapterAsync(storyId, chapter.Number + 1, ct: ct);
@@ -109,9 +135,45 @@ public sealed class ChapterMemoryPipeline
         {
             ChapterNumber = chapter.Number,
             ChapterId = chapter.Id,
-            Extraction = extraction,
-            Validation = validation,
+            Extraction = draft.Extraction with { ChapterSummary = chapterSummary },
+            Validation = draft.Validation with
+            {
+                ValidatedChanges = finalizedChanges,
+                DetectedConflicts = conflicts
+            },
             NextChapterMemory = nextMemory
         };
+    }
+
+    public async Task<ChapterProcessingReport> ProcessChapterAsync(
+        string storyId,
+        Chapter chapter,
+        IReadOnlyList<Turn> turns,
+        string model,
+        bool runSemanticContradictionCheck = true,
+        bool autoAcceptValidChanges = true,
+        bool? enableThinking = false,
+        CancellationToken ct = default)
+    {
+        var draft = await ExtractAndValidateChapterAsync(
+            storyId, chapter, turns, model, runSemanticContradictionCheck, enableThinking, ct: ct);
+
+        var reviewedChanges = draft.Validation.ValidatedChanges
+            .Select(c =>
+            {
+                if (autoAcceptValidChanges && c.ValidationStatus == ValidationStatus.Valid && c.ReviewStatus == ReviewStatus.Pending)
+                    return c with { ReviewStatus = ReviewStatus.Accepted };
+                return c;
+            })
+            .ToList();
+
+        return await CommitChapterAsync(
+            storyId,
+            chapter,
+            draft,
+            draft.Extraction.ChapterSummary,
+            reviewedChanges,
+            draft.Validation.DetectedConflicts,
+            ct);
     }
 }

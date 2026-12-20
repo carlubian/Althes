@@ -38,6 +38,8 @@ export function StoryOverviewPage() {
   }
 
   const { story, protagonist, knownCast, discoveredLocations, chapters } = data;
+  const openChapter = chapters.find((c) => c.status === 'Open');
+  const nextChapterNum = chapters.length > 0 ? Math.max(...chapters.map((c) => c.number)) + 1 : 1;
 
   return (
     <>
@@ -51,15 +53,10 @@ export function StoryOverviewPage() {
             <ShieldAlert size={15} />
             Gestionar historia (incluye secretos y objetivos)
           </Link>
-          <button
-            type="button"
-            className="al-btn al-btn--primary al-btn--sm"
-            disabled
-            title="La pantalla interactiva de capítulos se implementará en la Fase 4."
-          >
+          <Link to={`/stories/${story.id}/play`} className="al-btn al-btn--primary al-btn--sm">
             <Play size={15} />
-            Jugar capítulo (Fase 4)
-          </button>
+            {openChapter ? `Continuar capítulo ${openChapter.number}` : `Jugar capítulo ${nextChapterNum}`}
+          </Link>
         </div>
       </div>
 
@@ -124,7 +121,7 @@ export function StoryOverviewPage() {
           </div>
           {chapters.length === 0 ? (
             <p className="al-field__hint">
-              Aún no se ha jugado ningún capítulo. En la Fase 4 podrás abrir el capítulo 1 directamente desde aquí.
+              Aún no se ha jugado ningún capítulo. Pulsa «Jugar capítulo 1» arriba para iniciar la partida.
             </p>
           ) : (
             <div className="al-stack" style={{ gap: 10 }}>
