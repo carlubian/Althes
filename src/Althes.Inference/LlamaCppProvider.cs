@@ -218,6 +218,9 @@ public sealed class LlamaCppProvider : ILlmProvider
             obj["stream_options"] = new JsonObject { ["include_usage"] = true };
         }
 
+        if (request.RepeatPenalty.HasValue)
+            obj["repeat_penalty"] = request.RepeatPenalty.Value;
+
         if (request.Seed.HasValue)
             obj["seed"] = request.Seed.Value;
 

@@ -30,6 +30,22 @@ public sealed class ProviderPayloadTests
         Assert.Equal("json_schema", payload["response_format"]?["type"]?.GetValue<string>());
         Assert.Equal("test_schema", payload["response_format"]?["json_schema"]?["name"]?.GetValue<string>());
         Assert.False(payload["chat_template_kwargs"]?["enable_thinking"]?.GetValue<bool>());
+        Assert.False(payload.ContainsKey("repeat_penalty"));
+    }
+
+    [Fact]
+    public void LlamaCppPayload_SerializesRepeatPenaltyWhenSpecified()
+    {
+        var req = new LlmChatRequest
+        {
+            Model = "qwen4-35b-a3b-uncensored",
+            Messages = [new LlmMessage(LlmRole.User, "Continue the scene.")],
+            RepeatPenalty = 1.05
+        };
+
+        var payload = LlamaCppProvider.BuildPayload(req, stream: true);
+
+        Assert.Equal(1.05, payload["repeat_penalty"]?.GetValue<double>());
     }
 
     [Fact]

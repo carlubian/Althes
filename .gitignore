@@ -482,3 +482,17 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Local SQLite database files
+*.db
+*.db-wal
+*.db-shm
+
+# Frontend build output & local API data
+src/Althes.Web/dist/
+src/Althes.Api/data/
+backups/
+.althes-pids.json
+*.tsbuildinfo
+
+
