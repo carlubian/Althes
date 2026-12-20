@@ -74,4 +74,5 @@ public interface IStoryRepository
         CancellationToken ct = default);
 
     Task ReopenLatestChapterAsync(string storyId, CancellationToken ct = default);
+    Task<bool> ResetStoryAsync(string storyId, CancellationToken ct = default);
 }

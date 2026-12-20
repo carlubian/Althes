@@ -90,10 +90,15 @@ public sealed class ChapterExtractor
         5. Usa `add_fact` solo para hechos duraderos y relevantes: rasgos físicos/de salud, posesiones, dónde se aloja la protagonista, reglas del entorno, promesas y acuerdos, relaciones, estado de objetos/lugares clave. NO guardes detalles meramente ambientales o triviales (clima pasajero, barro, peldaños flojos, adornos sin uso).
         6. Personajes nuevos (`introduce_character`): añade SOLO personajes con nombre que conversan directamente con la protagonista o tienen un papel activo en la trama. NO añadas figurantes de fondo ni menciones pasajeras que no interactúan con la protagonista (p. ej. un afilador ambulante trabajando en la cocina).
         7. Si se revela que dos personajes del reparto son la misma persona, usa `merge_characters` (`castMemberId` = alias secundario, `targetCastMemberId` = identidad canónica o principal).
-        8. Objetivos (`goalUpdates`): revisa SIEMPRE los objetivos existentes. Cambia un objetivo `pending` a `active` cuando la protagonista empieza a investigarlo o involucrarse; pásalo a `postponed` (con `postponeReason` y `resumeHint`) si la protagonista se desvía a otro asunto; pásalo a `achieved` cuando se cumple; o a `replaced` si se vuelve imposible y crea el nuevo objetivo si procede.
-        9. En `events`, registra entre 2 y 5 eventos clave ocurridos en el capítulo (en orden cronológico). No incluyas secretos no revelados en `chapterSummary` ni en eventos visibles (`isSecret: false`).
-        10. En `sourceTurn`, indica el número de turno exacto donde aparece la evidencia en la transcripción.
-        11. Responde ÚNICAMENTE con el objeto JSON que cumple el esquema.
+        8. Lugares (`locationUpdates`):
+           - Revisa SIEMPRE la lista de lugares existentes antes de proponer uno nuevo.
+           - Si un lugar de la lista con `descubierto=False` aparece realmente en escena (la protagonista lo visita o la acción transcurre allí), usa `discover_location` indicando su `locationId` exacto. NUNCA uses `introduce_location` con el nombre de un lugar que ya figura en la lista.
+           - NO marques como descubierto ni introduzcas un lugar que solo se menciona de pasada o en el estado inicial sin aparición directa en el capítulo.
+           - Usa `introduce_location` únicamente para lugares verdaderamente nuevos con peso narrativo que no existan ya en la lista.
+        9. Objetivos (`goalUpdates`): revisa SIEMPRE los objetivos existentes. Cambia un objetivo `pending` a `active` cuando la protagonista empieza a investigarlo o involucrarse; pásalo a `postponed` (con `postponeReason` y `resumeHint`) si la protagonista se desvía a otro asunto; pásalo a `achieved` cuando se cumple; o a `replaced` si se vuelve imposible y crea el nuevo objetivo si procede.
+        10. En `events`, registra entre 2 y 5 eventos clave ocurridos en el capítulo (en orden cronológico). No incluyas secretos no revelados en `chapterSummary` ni en eventos visibles (`isSecret: false`).
+        11. En `sourceTurn`, indica el número de turno exacto donde aparece la evidencia en la transcripción.
+        12. Responde ÚNICAMENTE con el objeto JSON que cumple el esquema.
         """;
 
     private static string BuildUserPrompt(

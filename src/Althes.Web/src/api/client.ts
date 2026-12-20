@@ -190,6 +190,7 @@ export const api = {
     protagonistCharacterId: string;
     npcCharacterIds: string[];
     locationIds: string[];
+    discoveredLocationIds?: string[];
     initialGoals: { text: string; status: GoalStatus }[];
   }) => request<StoryDto>('/stories', { method: 'POST', body: JSON.stringify(body) }),
   updateStory: (
@@ -206,6 +207,21 @@ export const api = {
     },
   ) => request<StoryDto>(`/stories/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteStory: (id: string) => request<void>(`/stories/${id}`, { method: 'DELETE' }),
+  resetStory: (id: string) => request<StoryDto>(`/stories/${id}/reset`, { method: 'POST' }),
+  duplicateStory: (
+    id: string,
+    body?: {
+      title?: string;
+      premise?: string;
+      tone?: string;
+      language?: string;
+      visualStyle?: string;
+      narratorRules?: string;
+      contentLimits?: string;
+      discoveredStoryLocationIds?: string[];
+      copyGoals?: boolean;
+    },
+  ) => request<StoryDto>(`/stories/${id}/duplicate`, { method: 'POST', body: JSON.stringify(body ?? {}) }),
   generateDraftGoals: (body: {
     title: string;
     premise: string;

@@ -35,6 +35,7 @@ public sealed class ChapterPromptBuilder
             sb.AppendLine("- Respeta siempre la agencia del jugador: NUNCA decidas qué hace, dice, piensa o siente el protagonista.");
             sb.AppendLine("- Responde a las acciones del jugador con consecuencias creíbles del mundo y los personajes secundarios.");
             sb.AppendLine("- Mantén estricta coherencia con los hechos establecidos en la memoria del capítulo; nunca los contradigas.");
+            sb.AppendLine("- Mantén cada intervención bien cerrada y concisa, en torno a 250–450 palabras (3–5 párrafos), terminando siempre una frase completa antes de ceder el turno.");
             sb.AppendLine("- Termina cada intervención abriendo espacio natural para que el protagonista actúe o responda.");
             if (!string.IsNullOrWhiteSpace(story.NarratorRules))
                 sb.AppendLine($"- Reglas específicas de esta historia: {story.NarratorRules}");
@@ -49,6 +50,7 @@ public sealed class ChapterPromptBuilder
             sb.AppendLine("- Always respect player agency: NEVER decide what the protagonist does, says, thinks, or feels.");
             sb.AppendLine("- Respond to player actions with believable reactions from the world and NPCs.");
             sb.AppendLine("- Stay strictly consistent with established facts in chapter memory; never contradict them.");
+            sb.AppendLine("- Keep each turn concise and well-paced, around 250–450 words (3–5 paragraphs), always finishing on a complete sentence before handing back control.");
             sb.AppendLine("- End each turn by leaving natural space for the protagonist to act or respond.");
             if (!string.IsNullOrWhiteSpace(story.NarratorRules))
                 sb.AppendLine($"- Story-specific rules: {story.NarratorRules}");
@@ -172,7 +174,8 @@ public sealed class ChapterPromptBuilder
         IReadOnlyList<Goal> liveGoals,
         IReadOnlyList<Fact> secretFacts,
         IReadOnlyList<Fact> midChapterFacts,
-        ContextBudgetStatus? budgetStatus = null)
+        ContextBudgetStatus? budgetStatus = null,
+        IReadOnlyList<StoryLocation>? undiscoveredLocations = null)
     {
         bool isEs = IsSpanish(language);
         var sb = new StringBuilder();
@@ -232,6 +235,21 @@ public sealed class ChapterPromptBuilder
             {
                 var secretTag = mf.IsSecret ? (isEs ? " [SECRETO]" : " [SECRET]") : string.Empty;
                 sb.AppendLine($"- [{mf.Id}]{secretTag} {mf.Text}");
+            }
+        }
+
+        if (undiscoveredLocations is { Count: > 0 })
+        {
+            sb.AppendLine(isEs
+                ? "Lugares definidos en la historia aún no descubiertos por el protagonista (NO los reveles ni los fuerces; pero si alguno aparece en escena o se menciona, respeta estrictamente esta descripción canónica en vez de inventar detalles distintos):"
+                : "Defined story locations not yet discovered by the protagonist (do NOT reveal or force them; if one appears in scene or is mentioned, strictly respect this canonical description instead of inventing conflicting details):");
+            foreach (var loc in undiscoveredLocations)
+            {
+                sb.AppendLine($"- {loc.Name}: {loc.Description}");
+                if (!string.IsNullOrWhiteSpace(loc.Atmosphere))
+                    sb.AppendLine($"  {(isEs ? "Atmósfera" : "Atmosphere")}: {loc.Atmosphere}");
+                if (!string.IsNullOrWhiteSpace(loc.NotableElements))
+                    sb.AppendLine($"  {(isEs ? "Elementos notables" : "Notable elements")}: {loc.NotableElements}");
             }
         }
 

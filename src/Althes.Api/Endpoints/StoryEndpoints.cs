@@ -1,6 +1,8 @@
 using Althes.Api.Contracts;
 using Althes.Api.Options;
+using Althes.Api.Services;
 using Althes.Domain;
+using Althes.Inference;
 using Althes.Session;
 using Microsoft.Extensions.Options;
 
@@ -190,8 +192,10 @@ public static class StoryEndpoints
             }
 
             // Copy initial locations into isolated story_locations
+            var discoveredSet = new HashSet<string>(req.DiscoveredLocationIds, StringComparer.Ordinal);
             foreach (var loc in libLocations)
             {
+                bool startsDiscovered = discoveredSet.Contains(loc.Id);
                 await repo.SaveStoryLocationAsync(new StoryLocation
                 {
                     Id = $"sloc-{Guid.NewGuid():N}"[..17],
@@ -201,7 +205,8 @@ public static class StoryEndpoints
                     Description = loc.Description,
                     Atmosphere = loc.Atmosphere,
                     NotableElements = loc.NotableElements,
-                    Discovered = false,
+                    Discovered = startsDiscovered,
+                    EditedByUser = startsDiscovered,
                     CreatedAt = now,
                     UpdatedAt = now
                 }, ct);
@@ -251,10 +256,161 @@ public static class StoryEndpoints
             return Results.Ok(updated);
         });
 
-        api.MapDelete("/stories/{id}", async (string id, IStoryRepository repo, CancellationToken ct) =>
+        api.MapDelete("/stories/{id}", async (string id, IStoryRepository repo, PlaySessionManager sessionManager, CancellationToken ct) =>
         {
+            sessionManager.InvalidateStory(id);
             var deleted = await repo.DeleteStoryAsync(id, ct);
             return deleted ? Results.NoContent() : Results.NotFound(new { error = "Historia no encontrada." });
+        });
+
+        // Reset story in-place back to Chapter 1 without keeping facts, events, chapters, or play-invented entities
+        api.MapPost("/stories/{id}/reset", async (
+            string id,
+            IStoryRepository repo,
+            PlaySessionManager sessionManager,
+            IInferenceCoordinator coordinator,
+            CancellationToken ct) =>
+        {
+            var story = await repo.GetStoryAsync(id, ct);
+            if (story is null)
+                return Results.NotFound(new { error = "Historia no encontrada." });
+
+            var storyLock = sessionManager.GetStoryLock(id);
+            await storyLock.WaitAsync(ct);
+            try
+            {
+                coordinator.CancelBackgroundWork();
+                sessionManager.InvalidateStory(id);
+                await repo.ResetStoryAsync(id, ct);
+                var updated = await repo.GetStoryAsync(id, ct) ?? story;
+                return Results.Ok(updated);
+            }
+            finally
+            {
+                storyLock.Release();
+            }
+        });
+
+        // Duplicate story cleanly from scratch (reusing premise, metadata, story cast/locations, and initial story goals)
+        api.MapPost("/stories/{id}/duplicate", async (
+            string id,
+            StoryDuplicateRequest? req,
+            IStoryRepository repo,
+            CancellationToken ct) =>
+        {
+            var source = await repo.GetStoryAsync(id, ct);
+            if (source is null)
+                return Results.NotFound(new { error = "Historia no encontrada." });
+
+            var now = DateTimeOffset.UtcNow;
+            var newTitle = string.IsNullOrWhiteSpace(req?.Title)
+                ? $"{source.Title} (copia)"
+                : req.Title.Trim();
+
+            var clone = new Story
+            {
+                Id = $"story-{Guid.NewGuid():N}"[..18],
+                Title = newTitle,
+                Premise = req?.Premise is not null ? req.Premise.Trim() : source.Premise,
+                Tone = req?.Tone is not null ? req.Tone.Trim() : source.Tone,
+                Language = !string.IsNullOrWhiteSpace(req?.Language) ? req.Language.Trim() : source.Language,
+                VisualStyle = req?.VisualStyle is not null ? req.VisualStyle.Trim() : source.VisualStyle,
+                NarratorRules = req?.NarratorRules is not null ? req.NarratorRules.Trim() : source.NarratorRules,
+                ContentLimits = req?.ContentLimits is not null ? req.ContentLimits.Trim() : source.ContentLimits,
+                ModelConfigJson = !string.IsNullOrWhiteSpace(req?.ModelConfigJson) ? req.ModelConfigJson.Trim() : source.ModelConfigJson,
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+
+            await repo.SaveStoryAsync(clone, ct);
+
+            // Copy initial/user-authored cast directly from the source story (not refreshed from library)
+            var sourceCast = await repo.ListCastMembersAsync(id, includeMerged: true, ct);
+            foreach (var cm in sourceCast)
+            {
+                bool isPlayInvented = cm.Role != CastRole.Protagonist && cm.SourceCharacterId is null && !cm.EditedByUser;
+                if (isPlayInvented)
+                    continue;
+
+                await repo.SaveCastMemberAsync(new CastMember
+                {
+                    Id = $"cast-{Guid.NewGuid():N}"[..17],
+                    StoryId = clone.Id,
+                    SourceCharacterId = cm.SourceCharacterId,
+                    Name = cm.Name,
+                    Role = cm.Role,
+                    Status = cm.Role == CastRole.Protagonist ? CastStatus.Present : CastStatus.NotIntroduced,
+                    CurrentLocationId = null,
+                    ShortDescription = cm.ShortDescription,
+                    Personality = cm.Personality,
+                    Preferences = cm.Preferences,
+                    WayOfSpeaking = cm.WayOfSpeaking,
+                    PhysicalAppearance = cm.PhysicalAppearance,
+                    MergedIntoCastMemberId = null,
+                    EditedByUser = cm.EditedByUser,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                }, ct);
+            }
+
+            // Copy initial/user-authored story locations directly from the source story
+            var sourceLocations = await repo.ListStoryLocationsAsync(id, ct);
+            HashSet<string>? discoveredOverride = req?.DiscoveredStoryLocationIds is not null
+                ? new HashSet<string>(req.DiscoveredStoryLocationIds, StringComparer.Ordinal)
+                : null;
+
+            foreach (var loc in sourceLocations)
+            {
+                bool isPlayInvented = loc.SourceLocationId is null && !loc.EditedByUser;
+                if (isPlayInvented)
+                    continue;
+
+                bool startsDiscovered = discoveredOverride is not null
+                    ? discoveredOverride.Contains(loc.Id)
+                    : (loc.EditedByUser && loc.Discovered);
+
+                await repo.SaveStoryLocationAsync(new StoryLocation
+                {
+                    Id = $"sloc-{Guid.NewGuid():N}"[..17],
+                    StoryId = clone.Id,
+                    SourceLocationId = loc.SourceLocationId,
+                    Name = loc.Name,
+                    Description = loc.Description,
+                    Atmosphere = loc.Atmosphere,
+                    NotableElements = loc.NotableElements,
+                    Discovered = startsDiscovered,
+                    EditedByUser = loc.EditedByUser || startsDiscovered,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                }, ct);
+            }
+
+            // Optionally copy initial/user-authored story-level goals reset to Active
+            if (req?.CopyGoals ?? true)
+            {
+                var sourceGoals = await repo.ListGoalsAsync(id, ct);
+                foreach (var g in sourceGoals.Where(x => x.Level == GoalLevel.Story && x.EditedByUser))
+                {
+                    await repo.SaveGoalAsync(new Goal
+                    {
+                        Id = $"goal-{Guid.NewGuid():N}"[..17],
+                        StoryId = clone.Id,
+                        Level = GoalLevel.Story,
+                        ParentGoalId = null,
+                        Text = g.Text,
+                        Status = GoalStatus.Active,
+                        PostponeReason = null,
+                        ResumeHint = null,
+                        PostponedAtChapter = null,
+                        CloseReason = null,
+                        EditedByUser = true,
+                        CreatedAt = now,
+                        UpdatedAt = now
+                    }, ct);
+                }
+            }
+
+            return Results.Created($"/api/v1/stories/{clone.Id}", clone);
         });
 
         // AI-generated story goals from draft premise + library references

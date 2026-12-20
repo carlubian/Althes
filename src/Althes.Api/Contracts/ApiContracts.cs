@@ -137,8 +137,24 @@ public sealed record StoryCreateRequest
     public IReadOnlyList<string> NpcCharacterIds { get; init; } = [];
     /// <summary>Optional library location IDs copied into story_locations.</summary>
     public IReadOnlyList<string> LocationIds { get; init; } = [];
+    /// <summary>Subset of LocationIds that start already known/discovered by the protagonist in Chapter 1.</summary>
+    public IReadOnlyList<string> DiscoveredLocationIds { get; init; } = [];
     /// <summary>Optional initial story-level goals (AI-generated or user-authored).</summary>
     public IReadOnlyList<InitialGoalInput> InitialGoals { get; init; } = [];
+}
+
+public sealed record StoryDuplicateRequest
+{
+    public string? Title { get; init; }
+    public string? Premise { get; init; }
+    public string? Tone { get; init; }
+    public string? Language { get; init; }
+    public string? VisualStyle { get; init; }
+    public string? NarratorRules { get; init; }
+    public string? ContentLimits { get; init; }
+    public string? ModelConfigJson { get; init; }
+    public IReadOnlyList<string>? DiscoveredStoryLocationIds { get; init; }
+    public bool CopyGoals { get; init; } = true;
 }
 
 public sealed record StoryUpdateRequest

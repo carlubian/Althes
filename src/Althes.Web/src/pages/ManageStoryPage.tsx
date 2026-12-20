@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
   BookmarkCheck,
   Check,
   Clock,
+  Copy,
   EyeOff,
   FileText,
   Lock,
@@ -13,6 +14,7 @@ import {
   Pencil,
   Pin,
   Plus,
+  RotateCcw,
   Settings,
   ShieldAlert,
   Target,
@@ -71,6 +73,7 @@ const FACT_CATEGORY_LABELS: Record<FactCategory, string> = {
 
 export function ManageStoryPage() {
   const { storyId } = useParams();
+  const navigate = useNavigate();
   const { notify } = useToast();
 
   const [data, setData] = useState<StoryManageDto | null>(null);
@@ -88,6 +91,19 @@ export function ManageStoryPage() {
   const [cfgRules, setCfgRules] = useState('');
   const [cfgLimits, setCfgLimits] = useState('');
   const [savingCfg, setSavingCfg] = useState(false);
+  const [resettingStory, setResettingStory] = useState(false);
+
+  // Duplicate dialog
+  const [dupDialogOpen, setDupDialogOpen] = useState(false);
+  const [dupTitle, setDupTitle] = useState('');
+  const [dupPremise, setDupPremise] = useState('');
+  const [dupTone, setDupTone] = useState('');
+  const [dupLang, setDupLang] = useState('es');
+  const [dupVisualStyle, setDupVisualStyle] = useState('');
+  const [dupRules, setDupRules] = useState('');
+  const [dupLimits, setDupLimits] = useState('');
+  const [dupCopyGoals, setDupCopyGoals] = useState(true);
+  const [duplicatingStory, setDuplicatingStory] = useState(false);
 
   // Goal dialog
   const [goalDialogOpen, setGoalDialogOpen] = useState(false);
@@ -221,6 +237,65 @@ export function ManageStoryPage() {
       notify(err instanceof Error ? err.message : 'Error al guardar configuración.', 'error');
     } finally {
       setSavingCfg(false);
+    }
+  };
+
+  const handleResetStory = async () => {
+    if (
+      !window.confirm(
+        `¿Reiniciar «${data.story.title}» al capítulo 1?\n\nSe eliminarán todos los capítulos, turnos, hechos, eventos, conflictos y entidades inventadas durante la partida. Se conservarán la premisa, los personajes/lugares iniciales y los objetivos de historia originales.`,
+      )
+    ) {
+      return;
+    }
+    setResettingStory(true);
+    try {
+      await api.resetStory(storyId);
+      notify(`Historia «${data.story.title}» reiniciada al capítulo 1.`, 'success');
+      await load();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'No se pudo reiniciar la historia.', 'error');
+    } finally {
+      setResettingStory(false);
+    }
+  };
+
+  const openDuplicateDialog = () => {
+    setDupTitle(`${data.story.title} (copia)`);
+    setDupPremise(data.story.premise);
+    setDupTone(data.story.tone);
+    setDupLang(data.story.language);
+    setDupVisualStyle(data.story.visualStyle);
+    setDupRules(data.story.narratorRules);
+    setDupLimits(data.story.contentLimits);
+    setDupCopyGoals(true);
+    setDupDialogOpen(true);
+  };
+
+  const handleDuplicateStory = async () => {
+    if (!dupTitle.trim()) {
+      notify('El título es obligatorio.', 'gold');
+      return;
+    }
+    setDuplicatingStory(true);
+    try {
+      const created = await api.duplicateStory(storyId, {
+        title: dupTitle.trim(),
+        premise: dupPremise,
+        tone: dupTone,
+        language: dupLang,
+        visualStyle: dupVisualStyle,
+        narratorRules: dupRules,
+        contentLimits: dupLimits,
+        copyGoals: dupCopyGoals,
+      });
+      notify(`Historia duplicada desde cero como «${created.title}».`, 'success');
+      setDupDialogOpen(false);
+      navigate(`/stories/${created.id}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'No se pudo duplicar la historia.', 'error');
+    } finally {
+      setDuplicatingStory(false);
     }
   };
 
@@ -1109,6 +1184,36 @@ export function ManageStoryPage() {
         </section>
       )}
 
+      {tab === 'config' && (
+        <section className="al-card al-card--solid">
+          <div>
+            <div className="eyebrow">REINICIAR O BIFURCAR PARTIDA</div>
+            <h3 className="al-card__title" style={{ marginTop: 4 }}>
+              Empezar de nuevo desde el capítulo 1
+            </h3>
+            <p className="al-field__hint" style={{ marginTop: 4 }}>
+              Puedes crear una copia limpia para retocar la premisa sin perder esta partida, o reiniciar esta misma
+              historia borrando capítulos, hechos, eventos y entidades inventadas en ejecución.
+            </p>
+          </div>
+          <div className="al-row" style={{ gap: 10, flexWrap: 'wrap' }}>
+            <button type="button" className="al-btn al-btn--outline" onClick={openDuplicateDialog}>
+              <Copy size={15} />
+              Duplicar desde cero
+            </button>
+            <button
+              type="button"
+              className="al-btn al-btn--danger"
+              onClick={handleResetStory}
+              disabled={resettingStory}
+            >
+              <RotateCcw size={15} />
+              {resettingStory ? 'Reiniciando...' : 'Reiniciar historia al capítulo 1'}
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* ==========================================
           DIALOGS
           ========================================== */}
@@ -1401,6 +1506,85 @@ export function ManageStoryPage() {
           checked={locDiscovered}
           onChange={setLocDiscovered}
         />
+      </Dialog>
+
+      <Dialog
+        open={dupDialogOpen}
+        wide
+        eyebrow="DUPLICAR DESDE CERO"
+        title={`Nueva partida a partir de «${data.story.title}»`}
+        onClose={() => setDupDialogOpen(false)}
+        footer={
+          <>
+            <button type="button" className="al-btn al-btn--ghost" onClick={() => setDupDialogOpen(false)}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="al-btn al-btn--primary"
+              onClick={handleDuplicateStory}
+              disabled={duplicatingStory}
+            >
+              <Copy size={14} />
+              {duplicatingStory ? 'Duplicando...' : 'Crear copia limpia'}
+            </button>
+          </>
+        }
+      >
+        <div className="al-stack">
+          <p className="al-field__hint">
+            Crea una nueva historia desde el capítulo 1 copiando los metadatos, el reparto y los lugares iniciales de
+            esta historia (sin hechos, eventos ni capítulos jugados).
+          </p>
+          <div className="al-grid--two">
+            <div className="al-field">
+              <label className="al-field__label">Título</label>
+              <input className="al-input" value={dupTitle} onChange={(e) => setDupTitle(e.target.value)} />
+            </div>
+            <div className="al-field">
+              <label className="al-field__label">Idioma</label>
+              <select className="al-select" value={dupLang} onChange={(e) => setDupLang(e.target.value)}>
+                <option value="es">Español (es)</option>
+                <option value="en">Inglés (en)</option>
+              </select>
+            </div>
+          </div>
+          <div className="al-field">
+            <label className="al-field__label">Premisa</label>
+            <textarea
+              className="al-textarea"
+              rows={3}
+              value={dupPremise}
+              onChange={(e) => setDupPremise(e.target.value)}
+            />
+          </div>
+          <div className="al-grid--two">
+            <div className="al-field">
+              <label className="al-field__label">Tono</label>
+              <input className="al-input" value={dupTone} onChange={(e) => setDupTone(e.target.value)} />
+            </div>
+            <div className="al-field">
+              <label className="al-field__label">Estilo visual (M2)</label>
+              <input className="al-input" value={dupVisualStyle} onChange={(e) => setDupVisualStyle(e.target.value)} />
+            </div>
+          </div>
+          <div className="al-grid--two">
+            <div className="al-field">
+              <label className="al-field__label">Reglas del narrador</label>
+              <textarea className="al-textarea" rows={2} value={dupRules} onChange={(e) => setDupRules(e.target.value)} />
+            </div>
+            <div className="al-field">
+              <label className="al-field__label">Límites de contenido</label>
+              <textarea className="al-textarea" rows={2} value={dupLimits} onChange={(e) => setDupLimits(e.target.value)} />
+            </div>
+          </div>
+          <SwitchField
+            label="Copiar objetivos de historia originales"
+            hint="Los objetivos de arco definidos por el usuario volverán al estado Activo."
+            checked={dupCopyGoals}
+            onChange={setDupCopyGoals}
+          />
+        </div>
       </Dialog>
     </>
   );

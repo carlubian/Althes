@@ -116,7 +116,13 @@ public sealed class ChapterSessionEngine
                 : $"Open chapter {chapter.Number} by establishing the initial scene from the current situation and chapter memory. Do not decide actions for the protagonist; leave the scene open for their first input.";
 
             var privateNote = options.EnablePrivateNote
-                ? _promptBuilder.BuildPrivateNote(story.Language, chapter.Number, session.Goals, memory.SecretFacts, [])
+                ? _promptBuilder.BuildPrivateNote(
+                    story.Language,
+                    chapter.Number,
+                    session.Goals,
+                    memory.SecretFacts,
+                    [],
+                    undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList())
                 : null;
 
             var messages = _promptBuilder.BuildNarrationMessages(fixedPrefix, [], openingPrompt, story.Language, privateNote);
@@ -163,7 +169,8 @@ public sealed class ChapterSessionEngine
                 session.Goals,
                 session.MemorySelection.SecretFacts,
                 midChapterFacts,
-                budget)
+                budget,
+                undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList())
             : null;
 
         var messages = _promptBuilder.BuildNarrationMessages(
@@ -272,7 +279,8 @@ public sealed class ChapterSessionEngine
                 session.Goals,
                 session.MemorySelection.SecretFacts,
                 midChapterFacts,
-                budget)
+                budget,
+                undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList())
             : null;
 
         var playerPrompt = string.IsNullOrWhiteSpace(last.PlayerText)
@@ -362,7 +370,13 @@ public sealed class ChapterSessionEngine
                 : "Close this chapter with a brief atmospheric closing scene capturing where the story stands, without deciding new actions for the protagonist.";
 
             var privateNote = session.Options.EnablePrivateNote
-                ? _promptBuilder.BuildPrivateNote(session.Story.Language, session.Chapter.Number, session.Goals, session.MemorySelection.SecretFacts, [])
+                ? _promptBuilder.BuildPrivateNote(
+                    session.Story.Language,
+                    session.Chapter.Number,
+                    session.Goals,
+                    session.MemorySelection.SecretFacts,
+                    [],
+                    undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList())
                 : null;
 
             var messages = _promptBuilder.BuildNarrationMessages(
@@ -664,7 +678,13 @@ public sealed class ChapterSessionEngine
                 : "Close this chapter with a brief atmospheric closing scene capturing where the story stands, without deciding new actions for the protagonist.";
 
             var privateNote = session.Options.EnablePrivateNote
-                ? _promptBuilder.BuildPrivateNote(session.Story.Language, session.Chapter.Number, session.Goals, session.MemorySelection.SecretFacts, [])
+                ? _promptBuilder.BuildPrivateNote(
+                    session.Story.Language,
+                    session.Chapter.Number,
+                    session.Goals,
+                    session.MemorySelection.SecretFacts,
+                    [],
+                    undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList())
                 : null;
 
             var messages = _promptBuilder.BuildNarrationMessages(
@@ -842,11 +862,14 @@ public sealed class ChapterSessionEngine
 
         var sb = new StringBuilder();
         LlmMetrics? metrics = null;
+        string? finishReason = null;
 
         await foreach (var chunk in _coordinator.StreamTextAsync(request, InferencePriority.Foreground, ct))
         {
             if (chunk.ContentDelta is not null)
                 sb.Append(chunk.ContentDelta);
+            if (chunk.FinishReason is not null)
+                finishReason = chunk.FinishReason;
             if (chunk.Metrics is not null)
                 metrics = chunk.Metrics;
 
@@ -854,7 +877,8 @@ public sealed class ChapterSessionEngine
                 await onChunk(chunk);
         }
 
-        return (sb.ToString(), metrics ?? new LlmMetrics());
+        var cleaned = NarrationTextSanitizer.TrimIncompleteEnding(sb.ToString(), finishReason);
+        return (cleaned, metrics ?? new LlmMetrics());
     }
 
     private async Task<IReadOnlyList<string>> RunBackgroundSuggestionsAsync(

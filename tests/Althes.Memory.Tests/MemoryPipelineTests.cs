@@ -293,4 +293,71 @@ public sealed class MemoryPipelineTests : IDisposable
         Assert.Equal("Hola.", parsed.Turns[0].PlayerText);
         Assert.Equal("Buenas tardes.", parsed.Turns[0].NarratorText);
     }
+
+    [Fact]
+    public void ChangeValidator_DeduplicatesIntroduceLocation_AgainstExistingStoryLocations()
+    {
+        var validator = new ChangeValidator();
+        var existingLocations = new List<StoryLocation>
+        {
+            new()
+            {
+                Id = "sloc-acad",
+                StoryId = "s-1",
+                Name = "Academia de Las Banderas",
+                Description = "Universidad militar.",
+                Discovered = false
+            },
+            new()
+            {
+                Id = "sloc-titan",
+                StoryId = "s-1",
+                Name = "Titán",
+                Description = "Satélite de Saturno.",
+                Discovered = true
+            }
+        };
+
+        var proposed = new List<ProposedChange>
+        {
+            new()
+            {
+                Id = "chg-1",
+                ChapterId = "ch-1",
+                SourceTurnNumber = 1,
+                ChangeType = ProposedChangeType.IntroduceLocation,
+                PayloadJson = """{"name":"academia de las banderas","description":"Versión inventada"}"""
+            },
+            new()
+            {
+                Id = "chg-2",
+                ChapterId = "ch-1",
+                SourceTurnNumber = 2,
+                ChangeType = ProposedChangeType.IntroduceLocation,
+                PayloadJson = """{"name":"Titan","description":"Duplicado sin tilde"}"""
+            },
+            new()
+            {
+                Id = "chg-3",
+                ChapterId = "ch-1",
+                SourceTurnNumber = 3,
+                ChangeType = ProposedChangeType.IntroduceLocation,
+                PayloadJson = """{"name":"Módulo E","description":"Zona de alojamiento"}"""
+            }
+        };
+
+        var result = validator.ValidateDeterministic("s-1", "ch-1", 5, proposed, [], existingLocations, [], []);
+
+        // Undiscovered existing location -> auto-converted to DiscoverLocation
+        Assert.Equal(ProposedChangeType.DiscoverLocation, result.ValidatedChanges[0].ChangeType);
+        Assert.Equal(ValidationStatus.Valid, result.ValidatedChanges[0].ValidationStatus);
+        Assert.Contains("sloc-acad", result.ValidatedChanges[0].PayloadJson);
+
+        // Already discovered existing location (even without accent) -> rejected as duplicate
+        Assert.Equal(ValidationStatus.Rejected, result.ValidatedChanges[1].ValidationStatus);
+
+        // Truly new location -> kept as valid IntroduceLocation
+        Assert.Equal(ProposedChangeType.IntroduceLocation, result.ValidatedChanges[2].ChangeType);
+        Assert.Equal(ValidationStatus.Valid, result.ValidatedChanges[2].ValidationStatus);
+    }
 }

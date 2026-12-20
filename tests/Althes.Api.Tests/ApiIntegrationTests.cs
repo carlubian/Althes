@@ -307,4 +307,97 @@ public sealed class ApiIntegrationTests : IClassFixture<AlthesApiFactory>
         Assert.NotNull(oldFact.ReplacedByFactId);
         Assert.Contains(afterManage.Facts, f => f.Id == oldFact.ReplacedByFactId && f.Status == FactStatus.Active && f.IsSecret);
     }
+
+    [Fact]
+    public async Task Story_DuplicateAndReset_StartCleanlyFromChapter1_PreservingInitialSetup()
+    {
+        var prot = await (await _client.PostAsJsonAsync("/api/v1/characters", new CharacterUpsertRequest
+        {
+            Name = "Sara Berrio",
+            IsProtagonist = true,
+            ShortDescription = "Cadete."
+        })).Content.ReadFromJsonAsync<CharacterDto>(JsonOpts);
+
+        var npc = await (await _client.PostAsJsonAsync("/api/v1/characters", new CharacterUpsertRequest
+        {
+            Name = "Comandante Vega",
+            IsProtagonist = false,
+            ShortDescription = "Instructora."
+        })).Content.ReadFromJsonAsync<CharacterDto>(JsonOpts);
+
+        var loc1 = await (await _client.PostAsJsonAsync("/api/v1/locations", new LocationUpsertRequest
+        {
+            Name = "Academia de Las Banderas",
+            Description = "Centro de formación de la Flota."
+        })).Content.ReadFromJsonAsync<Location>(JsonOpts);
+
+        var loc2 = await (await _client.PostAsJsonAsync("/api/v1/locations", new LocationUpsertRequest
+        {
+            Name = "Titán",
+            Description = "Satélite de Saturno."
+        })).Content.ReadFromJsonAsync<Location>(JsonOpts);
+
+        var storyResp = await _client.PostAsJsonAsync("/api/v1/stories", new StoryCreateRequest
+        {
+            Title = "Solaria Test",
+            Premise = "Premisa original.",
+            Tone = "Sci-fi",
+            Language = "es",
+            ProtagonistCharacterId = prot!.Id,
+            NpcCharacterIds = [npc!.Id],
+            LocationIds = [loc1!.Id, loc2!.Id],
+            DiscoveredLocationIds = [loc1.Id],
+            InitialGoals = [new InitialGoalInput { Text = "Completar la instrucción", Status = GoalStatus.Active }]
+        });
+        storyResp.EnsureSuccessStatusCode();
+        var story = await storyResp.Content.ReadFromJsonAsync<Story>(JsonOpts);
+
+        // Seed playthrough artifacts: chapter, fact, event, play-invented NPC & location, chapter goal
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var repo = scope.ServiceProvider.GetRequiredService<IStoryRepository>();
+            await repo.SaveChapterAsync(new Chapter { Id = "ch-reset-1", StoryId = story!.Id, Number = 1, Title = "Cap 1", Status = ChapterStatus.Closed });
+            await repo.SaveFactAsync(new Fact { Id = "f-reset-1", StoryId = story.Id, Text = "Hecho de prueba", SourceChapterNumber = 1 });
+            await repo.SaveEventAsync(new StoryEvent { Id = "e-reset-1", StoryId = story.Id, Text = "Evento de prueba", SourceChapterNumber = 1 });
+            await repo.SaveCastMemberAsync(new CastMember { Id = "c-ai-1", StoryId = story.Id, Name = "Figurante IA", Role = CastRole.Npc, Status = CastStatus.Present, EditedByUser = false });
+            await repo.SaveStoryLocationAsync(new StoryLocation { Id = "l-ai-1", StoryId = story.Id, Name = "Pasillo inventado", Discovered = true, EditedByUser = false });
+            await repo.SaveGoalAsync(new Goal { Id = "g-ch-1", StoryId = story.Id, Level = GoalLevel.Chapter, Text = "Objetivo efímero", Status = GoalStatus.Achieved, EditedByUser = false });
+        }
+
+        // 1) Duplicate from scratch with modified premise
+        var dupResp = await _client.PostAsJsonAsync($"/api/v1/stories/{story!.Id}/duplicate", new StoryDuplicateRequest
+        {
+            Title = "Solaria v2",
+            Premise = "Premisa modificada para nueva prueba."
+        });
+        dupResp.EnsureSuccessStatusCode();
+        var dupStory = await dupResp.Content.ReadFromJsonAsync<Story>(JsonOpts);
+        Assert.Equal("Solaria v2", dupStory!.Title);
+        Assert.Equal("Premisa modificada para nueva prueba.", dupStory.Premise);
+
+        var dupManage = await _client.GetFromJsonAsync<StoryManageDto>($"/api/v1/stories/{dupStory.Id}/manage", JsonOpts);
+        Assert.Empty(dupManage!.Chapters);
+        Assert.Empty(dupManage.Facts);
+        Assert.Empty(dupManage.Events);
+        Assert.Equal(2, dupManage.Cast.Count); // Protagonist + initial NPC only (no Figurante IA)
+        Assert.Equal(2, dupManage.Locations.Count); // Only initial locations (no Pasillo inventado)
+        Assert.True(dupManage.Locations.Single(l => l.Name == "Academia de Las Banderas").Discovered);
+        Assert.False(dupManage.Locations.Single(l => l.Name == "Titán").Discovered);
+        Assert.Single(dupManage.Goals); // Only initial story goal
+
+        // 2) Reset original story in-place
+        var resetResp = await _client.PostAsync($"/api/v1/stories/{story.Id}/reset", null);
+        resetResp.EnsureSuccessStatusCode();
+
+        var resetManage = await _client.GetFromJsonAsync<StoryManageDto>($"/api/v1/stories/{story.Id}/manage", JsonOpts);
+        Assert.Empty(resetManage!.Chapters);
+        Assert.Empty(resetManage.Facts);
+        Assert.Empty(resetManage.Events);
+        Assert.Equal(2, resetManage.Cast.Count);
+        Assert.Equal(2, resetManage.Locations.Count);
+        Assert.True(resetManage.Locations.Single(l => l.Name == "Academia de Las Banderas").Discovered);
+        Assert.False(resetManage.Locations.Single(l => l.Name == "Titán").Discovered);
+        Assert.Single(resetManage.Goals);
+        Assert.Equal(GoalStatus.Active, resetManage.Goals[0].Status);
+    }
 }

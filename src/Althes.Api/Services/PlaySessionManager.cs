@@ -37,6 +37,7 @@ public sealed class PlaySessionManager
         {
             Model = cfg.DefaultModel,
             NarrationRepeatPenalty = cfg.NarrationRepeatPenalty,
+            NarrationMaxTokens = cfg.NarrationMaxTokens,
             EnableThinkingForNarration = false,
             EnableThinkingForStructured = cfg.EnableThinkingForStructured
         };

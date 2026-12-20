@@ -1677,6 +1677,94 @@ public sealed class SqliteStoryRepository : IStoryRepository
         return tokens.Count == 0 ? string.Empty : string.Join(" OR ", tokens.Distinct(StringComparer.OrdinalIgnoreCase).Take(16));
     }
 
+    public async Task<bool> ResetStoryAsync(string storyId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+
+        bool exists;
+        await using (var chk = conn.CreateCommand())
+        {
+            chk.Transaction = tx;
+            chk.CommandText = "SELECT 1 FROM stories WHERE id = $sid;";
+            chk.Parameters.AddWithValue("$sid", storyId);
+            exists = await chk.ExecuteScalarAsync(ct) is not null;
+        }
+
+        if (!exists)
+        {
+            await tx.RollbackAsync(ct);
+            return false;
+        }
+
+        var now = DateTimeOffset.UtcNow.ToString("O");
+
+        var deleteStatements = new[]
+        {
+            "DELETE FROM story_conflicts WHERE story_id = $sid;",
+            "DELETE FROM images WHERE story_id = $sid;",
+            "DELETE FROM events WHERE story_id = $sid;",
+            "DELETE FROM facts WHERE story_id = $sid;",
+            "DELETE FROM chapters WHERE story_id = $sid;",
+            "DELETE FROM cast_members WHERE story_id = $sid AND role != 'Protagonist' AND source_character_id IS NULL AND edited_by_user = 0;",
+            "DELETE FROM story_locations WHERE story_id = $sid AND source_location_id IS NULL AND edited_by_user = 0;",
+            "DELETE FROM goals WHERE story_id = $sid AND (level = 'Chapter' OR edited_by_user = 0);"
+        };
+
+        foreach (var sql in deleteStatements)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = sql;
+            cmd.Parameters.AddWithValue("$sid", storyId);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        var resetStatements = new[]
+        {
+            """
+            UPDATE cast_members
+            SET status = CASE WHEN role = 'Protagonist' THEN 'Present' ELSE 'NotIntroduced' END,
+                current_location_id = NULL,
+                merged_into_cast_member_id = NULL,
+                updated_at = $now
+            WHERE story_id = $sid;
+            """,
+            """
+            UPDATE story_locations
+            SET discovered = CASE WHEN edited_by_user = 1 THEN discovered ELSE 0 END,
+                updated_at = $now
+            WHERE story_id = $sid;
+            """,
+            """
+            UPDATE goals
+            SET status = 'Active',
+                postpone_reason = NULL,
+                resume_hint = NULL,
+                postponed_at_chapter = NULL,
+                achieved_event_id = NULL,
+                replaced_by_goal_id = NULL,
+                close_reason = NULL,
+                updated_at = $now
+            WHERE story_id = $sid;
+            """,
+            "UPDATE stories SET updated_at = $now WHERE id = $sid;"
+        };
+
+        foreach (var sql in resetStatements)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = sql;
+            cmd.Parameters.AddWithValue("$sid", storyId);
+            cmd.Parameters.AddWithValue("$now", now);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
     private static Character ReadCharacter(SqliteDataReader r) => new()
     {
         Id = r.GetString(0),

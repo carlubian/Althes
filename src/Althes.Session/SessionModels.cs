@@ -11,7 +11,7 @@ public sealed record SessionOptions
     public double ContextWarningThresholdRatio { get; init; } = 0.80;
     public double NarrationTemperature { get; init; } = 0.75;
     public double? NarrationRepeatPenalty { get; init; } = 1.05;
-    public int NarrationMaxTokens { get; init; } = 900;
+    public int NarrationMaxTokens { get; init; } = 1200;
     public double SuggestionTemperature { get; init; } = 0.70;
     public int SuggestionMaxTokens { get; init; } = 256;
     public int GoalCheckCadenceTurns { get; init; } = 10;

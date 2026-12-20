@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Althes.Domain;
@@ -36,6 +37,17 @@ public sealed class ChangeValidator
         var castMap = cast.ToDictionary(c => c.Id, StringComparer.OrdinalIgnoreCase);
         var castNames = new HashSet<string>(cast.Select(c => c.Name.Trim()), StringComparer.OrdinalIgnoreCase);
         var locMap = locations.ToDictionary(l => l.Id, StringComparer.OrdinalIgnoreCase);
+        var locByNormalizedName = new Dictionary<string, StoryLocation>(StringComparer.Ordinal);
+        foreach (var l in locations)
+        {
+            var norm = NormalizeEntityName(l.Name);
+            if (!string.IsNullOrEmpty(norm) && !locByNormalizedName.ContainsKey(norm))
+                locByNormalizedName[norm] = l;
+        }
+        var seenNewLocationNames = new HashSet<string>(StringComparer.Ordinal);
+        var discoveredLocationIds = new HashSet<string>(
+            locations.Where(l => l.Discovered).Select(l => l.Id),
+            StringComparer.OrdinalIgnoreCase);
         var goalMap = goals.ToDictionary(g => g.Id, StringComparer.OrdinalIgnoreCase);
         var factMap = activeFacts.ToDictionary(f => f.Id, StringComparer.OrdinalIgnoreCase);
 
@@ -198,6 +210,71 @@ public sealed class ChangeValidator
                         });
                         continue;
                     }
+                    if (!discoveredLocationIds.Add(p.StoryLocationId))
+                    {
+                        validated.Add(ch with
+                        {
+                            ValidationStatus = ValidationStatus.Rejected,
+                            ValidationMessage = $"Story location '{p.StoryLocationId}' is already discovered.",
+                            ReviewStatus = ReviewStatus.Rejected
+                        });
+                        continue;
+                    }
+                    validated.Add(ch with { ValidationStatus = ValidationStatus.Valid });
+                    break;
+                }
+
+                case ProposedChangeType.IntroduceLocation:
+                {
+                    var p = JsonSerializer.Deserialize<IntroduceLocationPayload>(ch.PayloadJson, JsonOpts)!;
+                    var norm = NormalizeEntityName(p.Name);
+                    if (string.IsNullOrEmpty(norm))
+                    {
+                        validated.Add(ch with
+                        {
+                            ValidationStatus = ValidationStatus.Rejected,
+                            ValidationMessage = "Location name cannot be empty.",
+                            ReviewStatus = ReviewStatus.Rejected
+                        });
+                        continue;
+                    }
+
+                    if (locByNormalizedName.TryGetValue(norm, out var existingLoc))
+                    {
+                        if (discoveredLocationIds.Add(existingLoc.Id))
+                        {
+                            // Auto-convert duplicate introduce_location for an undiscovered existing location into discover_location
+                            validated.Add(ch with
+                            {
+                                ChangeType = ProposedChangeType.DiscoverLocation,
+                                PayloadJson = JsonSerializer.Serialize(new DiscoverLocationPayload { StoryLocationId = existingLoc.Id }, JsonOpts),
+                                ValidationStatus = ValidationStatus.Valid,
+                                ValidationMessage = $"Matched existing location '{existingLoc.Name}' ({existingLoc.Id}); converted to discover_location."
+                            });
+                        }
+                        else
+                        {
+                            validated.Add(ch with
+                            {
+                                ValidationStatus = ValidationStatus.Rejected,
+                                ValidationMessage = $"Location '{p.Name}' already exists as '{existingLoc.Id}'.",
+                                ReviewStatus = ReviewStatus.Rejected
+                            });
+                        }
+                        continue;
+                    }
+
+                    if (!seenNewLocationNames.Add(norm))
+                    {
+                        validated.Add(ch with
+                        {
+                            ValidationStatus = ValidationStatus.Rejected,
+                            ValidationMessage = $"Duplicate location '{p.Name}' in the same chapter.",
+                            ReviewStatus = ReviewStatus.Rejected
+                        });
+                        continue;
+                    }
+
                     validated.Add(ch with { ValidationStatus = ValidationStatus.Valid });
                     break;
                 }
@@ -240,6 +317,35 @@ public sealed class ChangeValidator
             ValidatedChanges = validated,
             DetectedConflicts = conflicts
         };
+    }
+
+    internal static string NormalizeEntityName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return string.Empty;
+
+        var decomposed = name.Trim().Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(decomposed.Length);
+        bool prevSpace = false;
+        foreach (var ch in decomposed)
+        {
+            var cat = CharUnicodeInfo.GetUnicodeCategory(ch);
+            if (cat == UnicodeCategory.NonSpacingMark)
+                continue;
+
+            if (char.IsLetterOrDigit(ch))
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+                prevSpace = false;
+            }
+            else if (char.IsWhiteSpace(ch) && !prevSpace && sb.Length > 0)
+            {
+                sb.Append(' ');
+                prevSpace = true;
+            }
+        }
+
+        return sb.ToString().Trim();
     }
 
     /// <summary>

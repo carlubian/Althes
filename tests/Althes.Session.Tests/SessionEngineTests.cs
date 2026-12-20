@@ -405,6 +405,69 @@ public sealed class SessionEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public void NarrationTextSanitizer_TrimsIncompleteSentence_OnlyWhenFinishReasonIsLength()
+    {
+        const string truncated =
+            "El pasillo metálico vibraba con un zumbido constante. Sara ajustó el paso mientras contaba las puertas numeradas del módulo E. " +
+            "Al llegar a la esquina, el reloj del brazalete marcaba diecise";
+
+        var trimmed = NarrationTextSanitizer.TrimIncompleteEnding(truncated, "length");
+        Assert.EndsWith("módulo E.", trimmed);
+        Assert.DoesNotContain("diecise", trimmed);
+
+        // When finish_reason is "stop", do not trim even if ending lacks punctuation
+        var untouched = NarrationTextSanitizer.TrimIncompleteEnding(truncated, "stop");
+        Assert.Equal(truncated, untouched);
+
+        // Already complete sentence on length boundary stays intact
+        const string complete = "La puerta se cerró con un clic metálico. Nadie respondió al otro lado.";
+        Assert.Equal(complete, NarrationTextSanitizer.TrimIncompleteEnding(complete, "length"));
+    }
+
+    [Fact]
+    public void PromptBuilder_UndiscoveredLocations_IncludedInPrivateNoteOnly()
+    {
+        var builder = new ChapterPromptBuilder();
+        var story = new Story { Id = "s-loc", Title = "Solaria", Language = "es" };
+        var discovered = new StoryLocation
+        {
+            Id = "loc-1",
+            StoryId = "s-loc",
+            Name = "Academia de Las Banderas",
+            Description = "Universidad militar de la Flota.",
+            Discovered = true
+        };
+        var undiscovered = new StoryLocation
+        {
+            Id = "loc-2",
+            StoryId = "s-loc",
+            Name = "Titán",
+            Description = "Satélite de Saturno, capital de la Guardia Amarilla.",
+            Discovered = false
+        };
+
+        var emptyMem = new MemorySelection
+        {
+            StoryId = "s-loc",
+            StorySoFarText = "",
+            PreviousChapterSummary = "",
+            CurrentSituationText = "",
+            VisibleFacts = [],
+            SecretFacts = [],
+            PrivateGoals = [],
+            TokenUsage = new TokenUsageBreakdown()
+        };
+
+        var fixedPrefix = builder.BuildFixedChapterPrefix(story, 1, "Cap 1", "", [], [discovered, undiscovered], emptyMem);
+        Assert.Contains("Academia de Las Banderas", fixedPrefix);
+        Assert.DoesNotContain("Titán", fixedPrefix);
+
+        var privateNote = builder.BuildPrivateNote("es", 1, [], [], [], undiscoveredLocations: [undiscovered]);
+        Assert.Contains("Titán", privateNote);
+        Assert.Contains("Guardia Amarilla", privateNote);
+    }
+
+    [Fact]
     public async Task SessionEngine_CloseAndReopenChapter_RoundTripsCleanly()
     {
         var storyId = await SeedSampleStoryAsync();

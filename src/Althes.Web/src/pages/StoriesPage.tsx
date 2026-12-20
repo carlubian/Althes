@@ -1,10 +1,10 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { BookOpen, Plus, Search, ShieldAlert, Sparkles, Star, Trash2, Wand2 } from 'lucide-react';
+import { BookOpen, Copy, Eye, Plus, Search, ShieldAlert, Sparkles, Star, Trash2, Wand2 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CharacterDto, GoalStatus, LocationDto, StorySummaryDto } from '../api/types';
 import { ShellContext } from '../components/AppShell';
-import { Badge, Dialog, EmptyState, useToast } from '../components/ui';
+import { Badge, Dialog, EmptyState, SwitchField, useToast } from '../components/ui';
 
 interface DraftGoal {
   text: string;
@@ -36,10 +36,23 @@ export function StoriesPage() {
   const [protagonistId, setProtagonistId] = useState('');
   const [selectedNpcIds, setSelectedNpcIds] = useState<string[]>([]);
   const [selectedLocIds, setSelectedLocIds] = useState<string[]>([]);
+  const [discoveredLocIds, setDiscoveredLocIds] = useState<string[]>([]);
   const [draftGoals, setDraftGoals] = useState<DraftGoal[]>([]);
   const [newGoalText, setNewGoalText] = useState('');
   const [generatingGoals, setGeneratingGoals] = useState(false);
   const [creating, setCreating] = useState(false);
+
+  // Duplicate story dialog state
+  const [dupSource, setDupSource] = useState<StorySummaryDto | null>(null);
+  const [dupTitle, setDupTitle] = useState('');
+  const [dupPremise, setDupPremise] = useState('');
+  const [dupTone, setDupTone] = useState('');
+  const [dupLanguage, setDupLanguage] = useState('es');
+  const [dupVisualStyle, setDupVisualStyle] = useState('');
+  const [dupRules, setDupRules] = useState('');
+  const [dupLimits, setDupLimits] = useState('');
+  const [dupCopyGoals, setDupCopyGoals] = useState(true);
+  const [duplicating, setDuplicating] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -82,9 +95,67 @@ export function StoriesPage() {
     setProtagonistId(protagonists[0]?.id ?? '');
     setSelectedNpcIds([]);
     setSelectedLocIds([]);
+    setDiscoveredLocIds([]);
     setDraftGoals([]);
     setNewGoalText('');
     setCreateOpen(true);
+  };
+
+  const toggleLocation = (id: string) => {
+    if (selectedLocIds.includes(id)) {
+      setSelectedLocIds((prev) => prev.filter((x) => x !== id));
+      setDiscoveredLocIds((prev) => prev.filter((x) => x !== id));
+    } else {
+      setSelectedLocIds((prev) => [...prev, id]);
+    }
+  };
+
+  const openDuplicate = async (s: StorySummaryDto) => {
+    setDupSource(s);
+    setDupTitle(`${s.title} (copia)`);
+    setDupPremise(s.premise);
+    setDupTone(s.tone);
+    setDupLanguage(s.language);
+    setDupVisualStyle(s.visualStyle);
+    setDupRules('');
+    setDupLimits('');
+    setDupCopyGoals(true);
+    try {
+      const overview = await api.getStoryOverview(s.id);
+      setDupRules(overview.story.narratorRules);
+      setDupLimits(overview.story.contentLimits);
+    } catch {
+      // keep summary fields if overview fails
+    }
+  };
+
+  const handleDuplicate = async () => {
+    if (!dupSource) return;
+    if (!dupTitle.trim()) {
+      notify('El título es obligatorio.', 'gold');
+      return;
+    }
+    setDuplicating(true);
+    try {
+      const created = await api.duplicateStory(dupSource.id, {
+        title: dupTitle.trim(),
+        premise: dupPremise,
+        tone: dupTone,
+        language: dupLanguage,
+        visualStyle: dupVisualStyle,
+        narratorRules: dupRules,
+        contentLimits: dupLimits,
+        copyGoals: dupCopyGoals,
+      });
+      notify(`Historia duplicada desde cero como «${created.title}».`, 'success');
+      setDupSource(null);
+      await refreshHealth();
+      navigate(`/stories/${created.id}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'No se pudo duplicar la historia.', 'error');
+    } finally {
+      setDuplicating(false);
+    }
   };
 
   const toggleId = (list: string[], id: string, setter: (v: string[]) => void) => {
@@ -153,6 +224,7 @@ export function StoriesPage() {
         protagonistCharacterId: protagonistId,
         npcCharacterIds: selectedNpcIds,
         locationIds: selectedLocIds,
+        discoveredLocationIds: discoveredLocIds.filter((id) => selectedLocIds.includes(id)),
         initialGoals: draftGoals
           .filter((g) => g.text.trim())
           .map((g) => ({ text: g.text.trim(), status: g.status })),
@@ -223,14 +295,24 @@ export function StoriesPage() {
                     {s.protagonistName ? `Protagonista: ${s.protagonistName}` : 'Sin protagonista'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="al-icon-btn al-icon-btn--danger"
-                  onClick={() => handleDelete(s)}
-                  title="Eliminar historia"
-                >
-                  <Trash2 size={15} />
-                </button>
+                <div className="al-row" style={{ gap: 4 }}>
+                  <button
+                    type="button"
+                    className="al-icon-btn"
+                    onClick={() => openDuplicate(s)}
+                    title="Duplicar desde cero (capítulo 1)"
+                  >
+                    <Copy size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="al-icon-btn al-icon-btn--danger"
+                    onClick={() => handleDelete(s)}
+                    title="Eliminar historia"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
               </div>
 
               <p className="al-clamp-2" style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
@@ -455,6 +537,10 @@ export function StoriesPage() {
 
             <div className="al-field">
               <label className="al-field__label">Localizaciones iniciales ({selectedLocIds.length} seleccionadas)</label>
+              <span className="al-field__hint">
+                Marca abajo cuáles conoce ya el protagonista en el capítulo 1. Las demás permanecerán ocultas al jugador
+                hasta descubrirlas, pero el narrador respetará su descripción canónica si aparecen.
+              </span>
               <div className="al-row" style={{ gap: 8 }}>
                 {locations.length === 0 ? (
                   <span className="al-field__hint">No hay localizaciones en la biblioteca todavía.</span>
@@ -466,7 +552,7 @@ export function StoriesPage() {
                         key={l.id}
                         type="button"
                         className={`al-btn al-btn--sm ${active ? 'al-btn--action' : 'al-btn--outline'}`}
-                        onClick={() => toggleId(selectedLocIds, l.id, setSelectedLocIds)}
+                        onClick={() => toggleLocation(l.id)}
                       >
                         {l.name}
                       </button>
@@ -474,6 +560,31 @@ export function StoriesPage() {
                   })
                 )}
               </div>
+              {selectedLocIds.length > 0 && (
+                <div className="al-stack" style={{ gap: 6, marginTop: 8 }}>
+                  <span className="al-field__hint" style={{ fontWeight: 600 }}>
+                    Conocidas desde el capítulo 1 ({discoveredLocIds.length}):
+                  </span>
+                  <div className="al-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    {selectedLocIds.map((lid) => {
+                      const loc = locations.find((x) => x.id === lid);
+                      if (!loc) return null;
+                      const known = discoveredLocIds.includes(lid);
+                      return (
+                        <button
+                          key={lid}
+                          type="button"
+                          className={`al-btn al-btn--sm ${known ? 'al-btn--primary' : 'al-btn--ghost'}`}
+                          onClick={() => toggleId(discoveredLocIds, lid, setDiscoveredLocIds)}
+                        >
+                          <Eye size={13} />
+                          {loc.name} · {known ? 'Conocido' : 'Por descubrir'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -543,6 +654,80 @@ export function StoriesPage() {
             </div>
           </div>
         )}
+      </Dialog>
+
+      <Dialog
+        open={dupSource !== null}
+        wide
+        eyebrow="DUPLICAR DESDE CERO"
+        title={dupSource ? `Nueva partida a partir de «${dupSource.title}»` : 'Duplicar historia'}
+        onClose={() => setDupSource(null)}
+        footer={
+          <>
+            <button type="button" className="al-btn al-btn--ghost" onClick={() => setDupSource(null)}>
+              Cancelar
+            </button>
+            <button type="button" className="al-btn al-btn--primary" onClick={handleDuplicate} disabled={duplicating}>
+              <Copy size={14} />
+              {duplicating ? 'Duplicando...' : 'Crear copia limpia'}
+            </button>
+          </>
+        }
+      >
+        <div className="al-stack">
+          <p className="al-field__hint">
+            Se copiarán los metadatos, el reparto inicial y las localizaciones de esta historia en una partida nueva
+            desde el capítulo 1, sin hechos, recuerdos, eventos ni capítulos anteriores.
+          </p>
+          <div className="al-grid--two">
+            <div className="al-field">
+              <label className="al-field__label">Título</label>
+              <input className="al-input" value={dupTitle} onChange={(e) => setDupTitle(e.target.value)} />
+            </div>
+            <div className="al-field">
+              <label className="al-field__label">Idioma</label>
+              <select className="al-select" value={dupLanguage} onChange={(e) => setDupLanguage(e.target.value)}>
+                <option value="es">Español (es)</option>
+                <option value="en">Inglés (en)</option>
+              </select>
+            </div>
+          </div>
+          <div className="al-field">
+            <label className="al-field__label">Premisa (puedes ajustarla antes de empezar)</label>
+            <textarea
+              className="al-textarea"
+              rows={3}
+              value={dupPremise}
+              onChange={(e) => setDupPremise(e.target.value)}
+            />
+          </div>
+          <div className="al-grid--two">
+            <div className="al-field">
+              <label className="al-field__label">Tono</label>
+              <input className="al-input" value={dupTone} onChange={(e) => setDupTone(e.target.value)} />
+            </div>
+            <div className="al-field">
+              <label className="al-field__label">Estilo visual (M2)</label>
+              <input className="al-input" value={dupVisualStyle} onChange={(e) => setDupVisualStyle(e.target.value)} />
+            </div>
+          </div>
+          <div className="al-grid--two">
+            <div className="al-field">
+              <label className="al-field__label">Reglas del narrador</label>
+              <textarea className="al-textarea" rows={2} value={dupRules} onChange={(e) => setDupRules(e.target.value)} />
+            </div>
+            <div className="al-field">
+              <label className="al-field__label">Límites de contenido</label>
+              <textarea className="al-textarea" rows={2} value={dupLimits} onChange={(e) => setDupLimits(e.target.value)} />
+            </div>
+          </div>
+          <SwitchField
+            label="Copiar objetivos de historia originales"
+            hint="Los objetivos de arco definidos por el usuario volverán al estado Activo."
+            checked={dupCopyGoals}
+            onChange={setDupCopyGoals}
+          />
+        </div>
       </Dialog>
     </>
   );
