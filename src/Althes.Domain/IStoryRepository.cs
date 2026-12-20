@@ -6,24 +6,30 @@ public interface IStoryRepository
     Task SaveCharacterAsync(Character character, CancellationToken ct = default);
     Task<Character?> GetCharacterAsync(string id, CancellationToken ct = default);
     Task<IReadOnlyList<Character>> ListCharactersAsync(CancellationToken ct = default);
+    Task<bool> DeleteCharacterAsync(string id, CancellationToken ct = default);
     Task SavePortraitAsync(Portrait portrait, CancellationToken ct = default);
     Task<IReadOnlyList<Portrait>> ListPortraitsAsync(string characterId, CancellationToken ct = default);
+    Task<bool> DeletePortraitAsync(string id, CancellationToken ct = default);
     Task SaveLocationAsync(Location location, CancellationToken ct = default);
     Task<Location?> GetLocationAsync(string id, CancellationToken ct = default);
     Task<IReadOnlyList<Location>> ListLocationsAsync(CancellationToken ct = default);
+    Task<bool> DeleteLocationAsync(string id, CancellationToken ct = default);
 
     // Stories
     Task SaveStoryAsync(Story story, CancellationToken ct = default);
     Task<Story?> GetStoryAsync(string storyId, CancellationToken ct = default);
     Task<IReadOnlyList<Story>> ListStoriesAsync(CancellationToken ct = default);
+    Task<bool> DeleteStoryAsync(string storyId, CancellationToken ct = default);
 
     // Cast & Story Locations
     Task SaveCastMemberAsync(CastMember castMember, CancellationToken ct = default);
     Task<CastMember?> GetCastMemberAsync(string id, CancellationToken ct = default);
     Task<IReadOnlyList<CastMember>> ListCastMembersAsync(string storyId, bool includeMerged = false, CancellationToken ct = default);
+    Task<bool> DeleteCastMemberAsync(string id, CancellationToken ct = default);
     Task SaveStoryLocationAsync(StoryLocation location, CancellationToken ct = default);
     Task<StoryLocation?> GetStoryLocationAsync(string id, CancellationToken ct = default);
     Task<IReadOnlyList<StoryLocation>> ListStoryLocationsAsync(string storyId, CancellationToken ct = default);
+    Task<bool> DeleteStoryLocationAsync(string id, CancellationToken ct = default);
 
     // Goals, Facts, Events, Conflicts
     Task SaveGoalAsync(Goal goal, CancellationToken ct = default);
@@ -39,6 +45,7 @@ public interface IStoryRepository
     Task<IReadOnlyList<StoryEvent>> ListEventsAsync(string storyId, bool includeSecrets = false, CancellationToken ct = default);
 
     Task SaveConflictAsync(StoryConflict conflict, CancellationToken ct = default);
+    Task<StoryConflict?> GetConflictAsync(string conflictId, CancellationToken ct = default);
     Task<IReadOnlyList<StoryConflict>> ListConflictsAsync(string storyId, bool includeHidden = true, CancellationToken ct = default);
     Task ResolveConflictAsync(string conflictId, ConflictResolutionStatus resolution, CancellationToken ct = default);
 

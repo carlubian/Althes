@@ -1,0 +1,218 @@
+/* ============================================================
+   Althes Design Tokens — inspired by Project Armali Design System
+   Warm coastal light palette, League Spartan 600 + Nunito 500/600,
+   frosted glass surfaces, colored ambient glow, zero gray drop shadows.
+   ============================================================ */
+
+@font-face {
+  font-family: "League Spartan";
+  src: url("../assets/fonts/LeagueSpartan-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Nunito";
+  src: url("../assets/fonts/Nunito-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Nunito";
+  src: url("../assets/fonts/Nunito-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Nunito";
+  src: url("../assets/fonts/Nunito-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root, [data-theme="light"] {
+  /* Neutrals */
+  --bone-50: #fdfbf6;
+  --bone-100: #faf5ec;
+  --bone-200: #f4ecde;
+  --sand-300: #ebdfcc;
+  --sand-400: #dccbb0;
+  --ink-900: #2c2823;
+  --ink-700: #4c463d;
+  --ink-500: #786f62;
+  --ink-400: #9a9081;
+  --ink-300: #bcb2a2;
+
+  /* Accents */
+  --aqua-700: #0a767b;
+  --aqua-600: #0e8e92;
+  --aqua-500: #16a6a6;
+  --aqua-400: #45bcb8;
+  --aqua-300: #86d4cf;
+  --aqua-100: #d8f0ec;
+  --aqua-50: #eaf8f5;
+
+  --gold-600: #c58e2c;
+  --gold-500: #dba63e;
+  --gold-400: #e8bd63;
+  --gold-300: #f0d193;
+  --gold-100: #f8eccd;
+  --gold-50: #fcf6e6;
+
+  --azure-600: #2d6588;
+  --azure-500: #3a7ca5;
+  --azure-400: #5e99bd;
+  --azure-100: #dceaf2;
+  --azure-50: #ecf3f8;
+
+  --sea-600: #3f7a62;
+  --sea-500: #519b79;
+  --sea-400: #79b797;
+  --sea-100: #deefe4;
+  --sea-50: #edf6f0;
+
+  --terracotta-600: #b0432f;
+  --terracotta-500: #cb5742;
+  --terracotta-400: #de806e;
+  --terracotta-100: #f6ded7;
+  --terracotta-50: #fbede8;
+
+  /* Aurora blobs */
+  --aurora-aqua: #7bd8d2;
+  --aurora-gold: #f2ce7e;
+  --aurora-azure: #8fb9d6;
+  --aurora-rose: #e9a98f;
+
+  /* Semantic surfaces */
+  --surface-app: var(--bone-100);
+  --surface-sunken: var(--bone-200);
+  --surface-card: rgba(255, 253, 248, 0.74);
+  --surface-card-solid: #fffdf8;
+  --surface-raised: rgba(255, 253, 248, 0.86);
+  --surface-overlay: rgba(253, 251, 246, 0.92);
+  --surface-frost: rgba(255, 255, 255, 0.5);
+  --scrim: rgba(44, 40, 35, 0.28);
+
+  /* Text */
+  --text-primary: var(--ink-900);
+  --text-secondary: var(--ink-500);
+  --text-muted: var(--ink-400);
+  --text-disabled: var(--ink-300);
+  --text-on-accent: #fffdf8;
+  --text-on-gold: #3a2c08;
+  --text-link: var(--azure-600);
+
+  /* Intent */
+  --accent: var(--aqua-500);
+  --accent-hover: var(--aqua-600);
+  --accent-press: var(--aqua-700);
+  --accent-soft: var(--aqua-100);
+  --accent-secondary: var(--gold-500);
+  --accent-secondary-soft: var(--gold-100);
+  --action: var(--azure-500);
+  --action-hover: var(--azure-600);
+  --action-soft: var(--azure-100);
+  --success: var(--sea-500);
+  --success-soft: var(--sea-100);
+  --warning: var(--gold-500);
+  --warning-soft: var(--gold-100);
+  --danger: var(--terracotta-500);
+  --danger-hover: var(--terracotta-600);
+  --danger-soft: var(--terracotta-100);
+  --info: var(--azure-500);
+  --info-soft: var(--azure-100);
+
+  /* Borders & Glows */
+  --border-subtle: rgba(124, 110, 86, 0.16);
+  --border-default: rgba(124, 110, 86, 0.26);
+  --border-strong: rgba(124, 110, 86, 0.40);
+  --border-glass: rgba(255, 255, 255, 0.58);
+  --glow-soft: 0 1px 1px rgba(124, 110, 86, 0.06), 0 8px 24px -12px rgba(124, 110, 86, 0.28), 0 2px 8px -4px rgba(124, 110, 86, 0.12);
+  --glow-card: 0 1px 0 rgba(255, 255, 255, 0.65) inset, 0 18px 48px -22px rgba(86, 74, 54, 0.32), 0 4px 14px -8px rgba(86, 74, 54, 0.14);
+  --glow-aqua: 0 0 0 1px rgba(22, 166, 166, 0.30), 0 8px 28px -8px rgba(22, 166, 166, 0.50);
+  --glow-gold: 0 0 0 1px rgba(219, 166, 62, 0.34), 0 8px 28px -8px rgba(219, 166, 62, 0.50);
+  --glow-azure: 0 0 0 1px rgba(58, 124, 165, 0.30), 0 8px 28px -8px rgba(58, 124, 165, 0.45);
+  --glow-sea: 0 0 0 1px rgba(81, 155, 121, 0.30), 0 8px 28px -8px rgba(81, 155, 121, 0.45);
+  --glow-danger: 0 0 0 1px rgba(203, 87, 66, 0.30), 0 8px 28px -8px rgba(203, 87, 66, 0.45);
+  --ring: 0 0 0 3px rgba(69, 188, 184, 0.42);
+
+  /* Blur & Motion */
+  --blur-glass: blur(18px) saturate(135%);
+  --blur-strong: blur(28px) saturate(140%);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dur-fast: 140ms;
+  --dur-base: 240ms;
+  --dur-slow: 420ms;
+
+  /* Spacing & Radii */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-7: 2rem;
+  --space-8: 2.5rem;
+  --space-9: 3rem;
+  --pad-card: 1.5rem;
+
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-pill: 999px;
+  --radius-card: 20px;
+  --radius-control: 12px;
+
+  /* Typography */
+  --font-display: "League Spartan", "Trebuchet MS", system-ui, sans-serif;
+  --font-body: "Nunito", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.9375rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.15rem;
+
+  /* Layout */
+  --content-max: 1240px;
+  --sidebar-w: 264px;
+  --topbar-h: 68px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+
+body {
+  font-family: var(--font-body);
+  font-weight: 500;
+  font-size: var(--text-base);
+  line-height: 1.5;
+  color: var(--text-primary);
+  background-color: var(--surface-app);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.16;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+p { margin: 0; }
+a { color: var(--text-link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+::selection { background: var(--aqua-100); color: var(--ink-900); }
+:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--radius-xs); }

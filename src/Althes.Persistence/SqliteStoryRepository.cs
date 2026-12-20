@@ -86,6 +86,15 @@ public sealed class SqliteStoryRepository : IStoryRepository
         return list;
     }
 
+    public async Task<bool> DeleteCharacterAsync(string id, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM characters WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
     public async Task SavePortraitAsync(Portrait p, CancellationToken ct = default)
     {
         await using var conn = await OpenConnectionAsync(ct);
@@ -128,6 +137,15 @@ public sealed class SqliteStoryRepository : IStoryRepository
             });
         }
         return list;
+    }
+
+    public async Task<bool> DeletePortraitAsync(string id, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM portraits WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
     }
 
     public async Task SaveLocationAsync(Location loc, CancellationToken ct = default)
@@ -717,6 +735,66 @@ public sealed class SqliteStoryRepository : IStoryRepository
         cmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
         cmd.Parameters.AddWithValue("$id", conflictId);
         await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<StoryConflict?> GetConflictAsync(string conflictId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id, story_id, chapter_id, proposed_change_id, existing_fact_id, proposed_text, conflict_reason, is_hidden, resolution_status, created_at, resolved_at FROM story_conflicts WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", conflictId);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        if (!await r.ReadAsync(ct)) return null;
+        return new StoryConflict
+        {
+            Id = r.GetString(0),
+            StoryId = r.GetString(1),
+            ChapterId = r.GetString(2),
+            ProposedChangeId = r.GetString(3),
+            ExistingFactId = r.GetString(4),
+            ProposedText = r.GetString(5),
+            ConflictReason = r.GetString(6),
+            IsHidden = r.GetInt32(7) != 0,
+            ResolutionStatus = Enum.Parse<ConflictResolutionStatus>(r.GetString(8)),
+            CreatedAt = DateTimeOffset.Parse(r.GetString(9)),
+            ResolvedAt = r.IsDBNull(10) ? null : DateTimeOffset.Parse(r.GetString(10))
+        };
+    }
+
+    public async Task<bool> DeleteLocationAsync(string id, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM locations WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    public async Task<bool> DeleteStoryAsync(string storyId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM stories WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", storyId);
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    public async Task<bool> DeleteCastMemberAsync(string id, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM cast_members WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    public async Task<bool> DeleteStoryLocationAsync(string id, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM story_locations WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
     }
 
     // ==========================================

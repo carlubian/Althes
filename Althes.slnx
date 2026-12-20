@@ -5,6 +5,7 @@
     <Platform Name="x86" />
   </Configurations>
   <Folder Name="/src/">
+    <Project Path="src/Althes.Api/Althes.Api.csproj" />
     <Project Path="src/Althes.Benchmarks/Althes.Benchmarks.csproj" />
     <Project Path="src/Althes.Domain/Althes.Domain.csproj" />
     <Project Path="src/Althes.Inference/Althes.Inference.csproj" />
@@ -15,6 +16,7 @@
     <Project Path="src/Althes.SessionHarness/Althes.SessionHarness.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Althes.Api.Tests/Althes.Api.Tests.csproj" />
     <Project Path="tests/Althes.Inference.Tests/Althes.Inference.Tests.csproj" />
     <Project Path="tests/Althes.Memory.Tests/Althes.Memory.Tests.csproj" />
     <Project Path="tests/Althes.Session.Tests/Althes.Session.Tests.csproj" />

@@ -488,3 +488,9 @@ $RECYCLE.BIN/
 *.db-wal
 *.db-shm
 
+# Frontend build output & local API data
+src/Althes.Web/dist/
+src/Althes.Api/data/
+*.tsbuildinfo
+
+
