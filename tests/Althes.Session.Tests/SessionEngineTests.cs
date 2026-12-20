@@ -468,6 +468,67 @@ public sealed class SessionEngineTests : IAsyncLifetime
     }
 
     [Fact]
+    public void PromptBuilder_NotIntroducedCast_IncludedInPrivateNoteOnly()
+    {
+        var builder = new ChapterPromptBuilder();
+        var story = new Story { Id = "s-cast", Title = "Solaria", Language = "es" };
+        var protagonist = new CastMember
+        {
+            Id = "c-sara",
+            StoryId = "s-cast",
+            Name = "Sara Berrio",
+            Role = CastRole.Protagonist,
+            Status = CastStatus.Present,
+            ShortDescription = "Heredera de una Antigua Familia."
+        };
+        var presentNpc = new CastMember
+        {
+            Id = "c-marta",
+            StoryId = "s-cast",
+            Name = "Marta Apellániz",
+            Role = CastRole.Npc,
+            Status = CastStatus.Present,
+            ShortDescription = "Cadete becaria de Io."
+        };
+        var notIntroducedNpc = new CastMember
+        {
+            Id = "c-ana",
+            StoryId = "s-cast",
+            Name = "Ana Miranda",
+            Role = CastRole.Npc,
+            Status = CastStatus.NotIntroduced,
+            ShortDescription = "Cadete de primer año de la Luna, rama Armada Imperial.",
+            Personality = "Amable y educada.",
+            PhysicalAppearance = "Pelo largo oscuro y uniforme azul y dorado."
+        };
+
+        var emptyMem = new MemorySelection
+        {
+            StoryId = "s-cast",
+            StorySoFarText = "",
+            PreviousChapterSummary = "",
+            CurrentSituationText = "",
+            VisibleFacts = [],
+            SecretFacts = [],
+            PrivateGoals = [],
+            TokenUsage = new TokenUsageBreakdown()
+        };
+
+        var allCast = new[] { protagonist, presentNpc, notIntroducedNpc };
+        var fixedPrefix = builder.BuildFixedChapterPrefix(story, 1, "Cap 1", "", allCast, [], emptyMem);
+        Assert.Contains("Sara Berrio", fixedPrefix);
+        Assert.Contains("Marta Apellániz", fixedPrefix);
+        Assert.DoesNotContain("Ana Miranda", fixedPrefix);
+
+        var privateNote = builder.BuildPrivateNote("es", 1, [], [], [], notIntroducedCast: allCast);
+        Assert.Contains("Ana Miranda", privateNote);
+        Assert.Contains("Armada Imperial", privateNote);
+        Assert.Contains("uniforme azul y dorado", privateNote);
+        Assert.DoesNotContain("Marta Apellániz", privateNote);
+        Assert.DoesNotContain("Sara Berrio", privateNote);
+    }
+
+    [Fact]
     public async Task SessionEngine_CloseAndReopenChapter_RoundTripsCleanly()
     {
         var storyId = await SeedSampleStoryAsync();

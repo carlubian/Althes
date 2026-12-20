@@ -175,7 +175,8 @@ public sealed class ChapterPromptBuilder
         IReadOnlyList<Fact> secretFacts,
         IReadOnlyList<Fact> midChapterFacts,
         ContextBudgetStatus? budgetStatus = null,
-        IReadOnlyList<StoryLocation>? undiscoveredLocations = null)
+        IReadOnlyList<StoryLocation>? undiscoveredLocations = null,
+        IReadOnlyList<CastMember>? notIntroducedCast = null)
     {
         bool isEs = IsSpanish(language);
         var sb = new StringBuilder();
@@ -235,6 +236,28 @@ public sealed class ChapterPromptBuilder
             {
                 var secretTag = mf.IsSecret ? (isEs ? " [SECRETO]" : " [SECRET]") : string.Empty;
                 sb.AppendLine($"- [{mf.Id}]{secretTag} {mf.Text}");
+            }
+        }
+
+        var pendingCast = notIntroducedCast?
+            .Where(c => c.MergedIntoCastMemberId is null && c.Role == CastRole.Npc && c.Status == CastStatus.NotIntroduced)
+            .ToList();
+        if (pendingCast is { Count: > 0 })
+        {
+            sb.AppendLine(isEs
+                ? "Personajes definidos en la historia aún no introducidos al protagonista (NO los fuerces ni los reveles antes de tiempo; pero cuando la escena pida introducir un personaje que encaje con alguno de estos roles —o si alguno aparece por un objetivo—, usa SIEMPRE su nombre y ficha canónicos en lugar de inventar otro personaje equivalente):"
+                : "Defined story characters not yet introduced to the protagonist (do NOT force or reveal them prematurely; when a scene naturally calls for a character fitting one of these roles —or when a goal involves them—, ALWAYS use their canonical name and profile instead of inventing a substitute):");
+            foreach (var npc in pendingCast)
+            {
+                sb.AppendLine($"- {npc.Name}: {npc.ShortDescription}");
+                if (!string.IsNullOrWhiteSpace(npc.Personality))
+                    sb.AppendLine($"  {(isEs ? "Personalidad" : "Personality")}: {npc.Personality}");
+                if (!string.IsNullOrWhiteSpace(npc.Preferences))
+                    sb.AppendLine($"  {(isEs ? "Preferencias" : "Preferences")}: {npc.Preferences}");
+                if (!string.IsNullOrWhiteSpace(npc.WayOfSpeaking))
+                    sb.AppendLine($"  {(isEs ? "Forma de hablar" : "Way of speaking")}: {npc.WayOfSpeaking}");
+                if (!string.IsNullOrWhiteSpace(npc.PhysicalAppearance))
+                    sb.AppendLine($"  {(isEs ? "Apariencia" : "Appearance")}: {npc.PhysicalAppearance}");
             }
         }
 

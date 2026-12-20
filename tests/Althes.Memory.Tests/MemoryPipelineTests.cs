@@ -360,4 +360,73 @@ public sealed class MemoryPipelineTests : IDisposable
         Assert.Equal(ProposedChangeType.IntroduceLocation, result.ValidatedChanges[2].ChangeType);
         Assert.Equal(ValidationStatus.Valid, result.ValidatedChanges[2].ValidationStatus);
     }
+
+    [Fact]
+    public void ChangeValidator_DeduplicatesIntroduceCharacter_AgainstExistingCast()
+    {
+        var validator = new ChangeValidator();
+        var existingCast = new List<CastMember>
+        {
+            new()
+            {
+                Id = "cast-ana",
+                StoryId = "s-1",
+                Name = "Ana Miranda",
+                Role = CastRole.Npc,
+                Status = CastStatus.NotIntroduced,
+                ShortDescription = "Cadete de primer año de la Luna."
+            },
+            new()
+            {
+                Id = "cast-marta",
+                StoryId = "s-1",
+                Name = "Marta Apellániz",
+                Role = CastRole.Npc,
+                Status = CastStatus.Present,
+                ShortDescription = "Cadete becaria de Io."
+            }
+        };
+
+        var proposed = new List<ProposedChange>
+        {
+            new()
+            {
+                Id = "chg-1",
+                ChapterId = "ch-1",
+                SourceTurnNumber = 1,
+                ChangeType = ProposedChangeType.IntroduceCharacter,
+                PayloadJson = """{"name":"ana miranda","shortDescription":"Versión inventada","status":1}"""
+            },
+            new()
+            {
+                Id = "chg-2",
+                ChapterId = "ch-1",
+                SourceTurnNumber = 2,
+                ChangeType = ProposedChangeType.IntroduceCharacter,
+                PayloadJson = """{"name":"Marta Apellaniz","shortDescription":"Duplicado sin tilde","status":1}"""
+            },
+            new()
+            {
+                Id = "chg-3",
+                ChapterId = "ch-1",
+                SourceTurnNumber = 3,
+                ChangeType = ProposedChangeType.IntroduceCharacter,
+                PayloadJson = """{"name":"Nayara","shortDescription":"Cadete de Ceres","status":1}"""
+            }
+        };
+
+        var result = validator.ValidateDeterministic("s-1", "ch-1", 5, proposed, existingCast, [], [], []);
+
+        // NotIntroduced existing cast member -> auto-converted to UpdateCastStatus(Present)
+        Assert.Equal(ProposedChangeType.UpdateCastStatus, result.ValidatedChanges[0].ChangeType);
+        Assert.Equal(ValidationStatus.Valid, result.ValidatedChanges[0].ValidationStatus);
+        Assert.Contains("cast-ana", result.ValidatedChanges[0].PayloadJson);
+
+        // Already Present cast member (even without accent) -> rejected as duplicate
+        Assert.Equal(ValidationStatus.Rejected, result.ValidatedChanges[1].ValidationStatus);
+
+        // Truly new NPC -> kept as valid IntroduceCharacter
+        Assert.Equal(ProposedChangeType.IntroduceCharacter, result.ValidatedChanges[2].ChangeType);
+        Assert.Equal(ValidationStatus.Valid, result.ValidatedChanges[2].ValidationStatus);
+    }
 }

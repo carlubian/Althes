@@ -122,7 +122,8 @@ public sealed class ChapterSessionEngine
                     session.Goals,
                     memory.SecretFacts,
                     [],
-                    undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList())
+                    undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList(),
+                    notIntroducedCast: GetNotIntroducedCast(session))
                 : null;
 
             var messages = _promptBuilder.BuildNarrationMessages(fixedPrefix, [], openingPrompt, story.Language, privateNote);
@@ -170,7 +171,8 @@ public sealed class ChapterSessionEngine
                 session.MemorySelection.SecretFacts,
                 midChapterFacts,
                 budget,
-                undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList())
+                undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList(),
+                notIntroducedCast: GetNotIntroducedCast(session))
             : null;
 
         var messages = _promptBuilder.BuildNarrationMessages(
@@ -280,7 +282,8 @@ public sealed class ChapterSessionEngine
                 session.MemorySelection.SecretFacts,
                 midChapterFacts,
                 budget,
-                undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList())
+                undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList(),
+                notIntroducedCast: GetNotIntroducedCast(session))
             : null;
 
         var playerPrompt = string.IsNullOrWhiteSpace(last.PlayerText)
@@ -376,7 +379,8 @@ public sealed class ChapterSessionEngine
                     session.Goals,
                     session.MemorySelection.SecretFacts,
                     [],
-                    undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList())
+                    undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList(),
+                    notIntroducedCast: GetNotIntroducedCast(session))
                 : null;
 
             var messages = _promptBuilder.BuildNarrationMessages(
@@ -684,7 +688,8 @@ public sealed class ChapterSessionEngine
                     session.Goals,
                     session.MemorySelection.SecretFacts,
                     [],
-                    undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList())
+                    undiscoveredLocations: session.Locations.Where(l => !l.Discovered).ToList(),
+                    notIntroducedCast: GetNotIntroducedCast(session))
                 : null;
 
             var messages = _promptBuilder.BuildNarrationMessages(
@@ -928,4 +933,9 @@ public sealed class ChapterSessionEngine
             return null;
         }
     }
+
+    private static IReadOnlyList<CastMember> GetNotIntroducedCast(ChapterSessionState session)
+        => session.Cast
+            .Where(c => c.MergedIntoCastMemberId is null && c.Role == CastRole.Npc && c.Status == CastStatus.NotIntroduced)
+            .ToList();
 }

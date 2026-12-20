@@ -35,7 +35,15 @@ public sealed class ChangeValidator
         IReadOnlyList<Fact> activeFacts)
     {
         var castMap = cast.ToDictionary(c => c.Id, StringComparer.OrdinalIgnoreCase);
-        var castNames = new HashSet<string>(cast.Select(c => c.Name.Trim()), StringComparer.OrdinalIgnoreCase);
+        var castByNormalizedName = new Dictionary<string, CastMember>(StringComparer.Ordinal);
+        foreach (var c in cast)
+        {
+            var norm = NormalizeEntityName(c.Name);
+            if (!string.IsNullOrEmpty(norm) && !castByNormalizedName.ContainsKey(norm))
+                castByNormalizedName[norm] = c;
+        }
+        var seenNewCastNames = new HashSet<string>(StringComparer.Ordinal);
+        var updatedCastIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var locMap = locations.ToDictionary(l => l.Id, StringComparer.OrdinalIgnoreCase);
         var locByNormalizedName = new Dictionary<string, StoryLocation>(StringComparer.Ordinal);
         foreach (var l in locations)
@@ -137,8 +145,42 @@ public sealed class ChangeValidator
                 case ProposedChangeType.IntroduceCharacter:
                 {
                     var p = JsonSerializer.Deserialize<IntroduceCharacterPayload>(ch.PayloadJson, JsonOpts)!;
-                    if (castNames.Contains(p.Name.Trim()))
+                    var norm = NormalizeEntityName(p.Name);
+                    if (string.IsNullOrEmpty(norm))
                     {
+                        validated.Add(ch with
+                        {
+                            ValidationStatus = ValidationStatus.Rejected,
+                            ValidationMessage = "Character name cannot be empty.",
+                            ReviewStatus = ReviewStatus.Rejected
+                        });
+                        continue;
+                    }
+
+                    if (castByNormalizedName.TryGetValue(norm, out var existingCast))
+                    {
+                        if (existingCast.Status == CastStatus.NotIntroduced && updatedCastIds.Add(existingCast.Id))
+                        {
+                            // Auto-convert duplicate introduce_character for an unintroduced existing cast member into update_cast_status
+                            var targetStatus = p.Status == CastStatus.NotIntroduced ? CastStatus.Present : p.Status;
+                            var locId = !string.IsNullOrWhiteSpace(p.CurrentLocationId) && locMap.ContainsKey(p.CurrentLocationId)
+                                ? p.CurrentLocationId
+                                : null;
+                            validated.Add(ch with
+                            {
+                                ChangeType = ProposedChangeType.UpdateCastStatus,
+                                PayloadJson = JsonSerializer.Serialize(new UpdateCastStatusPayload
+                                {
+                                    CastMemberId = existingCast.Id,
+                                    Status = targetStatus,
+                                    CurrentLocationId = locId
+                                }, JsonOpts),
+                                ValidationStatus = ValidationStatus.Valid,
+                                ValidationMessage = $"Converted duplicate introduce_character for '{p.Name}' into update_cast_status ({existingCast.Id} -> {targetStatus})."
+                            });
+                            continue;
+                        }
+
                         validated.Add(ch with
                         {
                             ValidationStatus = ValidationStatus.Rejected,
@@ -147,7 +189,18 @@ public sealed class ChangeValidator
                         });
                         continue;
                     }
-                    castNames.Add(p.Name.Trim());
+
+                    if (!seenNewCastNames.Add(norm))
+                    {
+                        validated.Add(ch with
+                        {
+                            ValidationStatus = ValidationStatus.Rejected,
+                            ValidationMessage = $"Duplicate introduce_character for '{p.Name}' within the same chapter.",
+                            ReviewStatus = ReviewStatus.Rejected
+                        });
+                        continue;
+                    }
+
                     validated.Add(ch with { ValidationStatus = ValidationStatus.Valid });
                     break;
                 }
@@ -175,6 +228,7 @@ public sealed class ChangeValidator
                         });
                         continue;
                     }
+                    updatedCastIds.Add(p.CastMemberId);
                     validated.Add(ch with { ValidationStatus = ValidationStatus.Valid });
                     break;
                 }
