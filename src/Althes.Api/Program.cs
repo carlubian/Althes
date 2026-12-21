@@ -55,23 +55,37 @@ builder.Services.AddSingleton<ILocalImageStorage>(sp =>
     return new LocalImageStorage(imagesRoot);
 });
 
-// Inference provider + single-GPU coordinator (M2-ready)
+// Inference provider + single-GPU coordinator + ComfyUI image generator (M2)
 builder.Services.AddSingleton<ILlmProvider>(sp =>
 {
     var cfg = sp.GetRequiredService<IOptions<AlthesApiOptions>>().Value;
     return cfg.LlmProvider.Equals("ollama", StringComparison.OrdinalIgnoreCase)
         ? new OllamaProvider(cfg.LlmBaseUrl)
-        : new LlamaCppProvider(cfg.LlmBaseUrl);
+        : new LlamaCppProvider(cfg.LlmBaseUrl, logger: sp.GetService<ILogger<LlamaCppProvider>>());
 });
 
-builder.Services.AddSingleton<IInferenceCoordinator>(sp =>
-    new LocalInferenceCoordinator(sp.GetRequiredService<ILlmProvider>()));
+builder.Services.AddSingleton<ComfyUiOptions>(sp =>
+{
+    var cfg = sp.GetRequiredService<IOptions<AlthesApiOptions>>().Value;
+    return new ComfyUiOptions { BaseUrl = cfg.ComfyUiBaseUrl };
+});
 
-// Memory & Session services (Phase 3 goal generation + Phase 4 interactive play)
+builder.Services.AddSingleton<IImageGenerator>(sp =>
+    new ComfyUiClient(
+        sp.GetRequiredService<ComfyUiOptions>(),
+        sp.GetService<ILogger<ComfyUiClient>>()));
+
+builder.Services.AddSingleton<IInferenceCoordinator>(sp =>
+    new LocalInferenceCoordinator(
+        sp.GetRequiredService<ILlmProvider>(),
+        sp.GetService<ILogger<LocalInferenceCoordinator>>()));
+
+// Memory & Session services (Phase 3 goal generation, Phase 4 interactive play, M2 visual prompts)
 builder.Services.AddSingleton<ITokenEstimator, HeuristicTokenEstimator>();
 builder.Services.AddSingleton<MemorySelector>();
 builder.Services.AddSingleton<ChapterPromptBuilder>();
 builder.Services.AddSingleton<StoryGoalGenerator>();
+builder.Services.AddSingleton<VisualPromptBuilder>();
 builder.Services.AddSingleton<ChapterSessionEngine>();
 builder.Services.AddSingleton<PlaySessionManager>();
 

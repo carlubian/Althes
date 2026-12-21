@@ -63,6 +63,22 @@ public sealed record LlmStreamChunk
     public LlmMetrics? Metrics { get; init; }
 }
 
+public enum LlmModelState
+{
+    Unknown,
+    Unloaded,
+    Loading,
+    Loaded
+}
+
+public sealed record LlmSlotCacheResult
+{
+    public bool Success { get; init; }
+    public int Tokens { get; init; }
+    public double DurationMs { get; init; }
+    public string? Error { get; init; }
+}
+
 public interface ILlmProvider
 {
     string Name { get; }
@@ -70,4 +86,27 @@ public interface ILlmProvider
     Task<LlmChatResponse> CompleteAsync(LlmChatRequest request, CancellationToken ct = default);
     IAsyncEnumerable<LlmStreamChunk> StreamAsync(LlmChatRequest request, CancellationToken ct = default);
     Task UnloadAsync(string? model = null, CancellationToken ct = default);
+
+    /// <summary>Loads a model in router mode and waits until it reports loaded.</summary>
+    Task LoadAsync(string model, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>Queries the current router-mode load state of a model.</summary>
+    Task<LlmModelState> GetModelStateAsync(string model, CancellationToken ct = default)
+        => Task.FromResult(LlmModelState.Unknown);
+
+    /// <summary>Saves the active KV cache slot to disk (e.g. before GPU swap or auxiliary prompts).</summary>
+    Task<LlmSlotCacheResult> SaveSlotCacheAsync(
+        string model,
+        string filename,
+        int slotId = 0,
+        CancellationToken ct = default)
+        => Task.FromResult(new LlmSlotCacheResult { Success = false, Error = "Slot cache not supported by provider." });
+
+    /// <summary>Restores a previously saved KV cache slot from disk.</summary>
+    Task<LlmSlotCacheResult> RestoreSlotCacheAsync(
+        string model,
+        string filename,
+        int slotId = 0,
+        CancellationToken ct = default)
+        => Task.FromResult(new LlmSlotCacheResult { Success = false, Error = "Slot cache not supported by provider." });
 }

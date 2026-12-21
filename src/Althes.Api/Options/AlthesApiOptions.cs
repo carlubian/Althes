@@ -12,4 +12,6 @@ public sealed class AlthesApiOptions
     public double? NarrationRepeatPenalty { get; set; } = 1.05;
     public int NarrationMaxTokens { get; set; } = 1200;
     public bool EnableThinkingForStructured { get; set; } = false;
+    public string ComfyUiBaseUrl { get; set; } = "http://127.0.0.1:8188";
+    public string KvCacheFilename { get; set; } = "althes_active_chapter.bin";
 }

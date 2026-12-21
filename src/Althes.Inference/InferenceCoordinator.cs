@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Logging;
 
 namespace Althes.Inference;
 
@@ -14,6 +15,16 @@ public enum InferencePriority
 {
     Foreground,
     Background
+}
+
+public enum ImageSwapPhase
+{
+    SavingKvCache,
+    BuildingVisualPrompt,
+    UnloadingTextModel,
+    GeneratingImage,
+    RestoringTextModel,
+    Completed
 }
 
 /// <summary>
@@ -50,20 +61,42 @@ public interface IInferenceCoordinator : IAsyncDisposable
         InferenceWorkloadKind workload,
         bool unloadTextModelIfNeeded = true,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Orchestrates the full M2 R4 single-GPU swap atomically under the exclusive GPU gate:
+    /// save KV cache -> build visual prompt while LLM is loaded -> unload LLM -> generate image ->
+    /// notify caller immediately when image is ready -> reload LLM &amp; restore KV cache.
+    /// Guarantees the GPU gate is always released and attempts safe recovery on error or cancellation.
+    /// </summary>
+    Task<TImageResult> ExecuteImageWorkflowAsync<TPrompt, TImageResult>(
+        string textModel,
+        string? kvCacheFilename,
+        Func<ILlmProvider, CancellationToken, Task<TPrompt>> prepareWhileTextLoaded,
+        Func<TPrompt, CancellationToken, Task<TImageResult>> runImageGeneration,
+        Func<TImageResult, Task>? onImageReadyBeforeRestore = null,
+        Func<ImageSwapPhase, Task>? onPhaseChanged = null,
+        CancellationToken ct = default);
 }
 
 public sealed class LocalInferenceCoordinator : IInferenceCoordinator
 {
     private readonly ILlmProvider _textProvider;
+    private readonly ILogger<LocalInferenceCoordinator>? _logger;
+    private readonly TimeSpan _restoreTimeout;
     private readonly SemaphoreSlim _gpuGate = new(1, 1);
     private readonly object _bgLock = new();
     private CancellationTokenSource _backgroundCts = new();
     private volatile InferenceWorkloadKind _currentWorkload = InferenceWorkloadKind.Idle;
     private string? _activeTextModel;
 
-    public LocalInferenceCoordinator(ILlmProvider textProvider)
+    public LocalInferenceCoordinator(
+        ILlmProvider textProvider,
+        ILogger<LocalInferenceCoordinator>? logger = null,
+        TimeSpan? restoreTimeout = null)
     {
         _textProvider = textProvider ?? throw new ArgumentNullException(nameof(textProvider));
+        _logger = logger;
+        _restoreTimeout = restoreTimeout ?? TimeSpan.FromMinutes(4);
     }
 
     public InferenceWorkloadKind CurrentWorkload => _currentWorkload;
@@ -175,6 +208,144 @@ public sealed class LocalInferenceCoordinator : IInferenceCoordinator
             _currentWorkload = InferenceWorkloadKind.Idle;
             _gpuGate.Release();
             throw;
+        }
+    }
+
+    public async Task<TImageResult> ExecuteImageWorkflowAsync<TPrompt, TImageResult>(
+        string textModel,
+        string? kvCacheFilename,
+        Func<ILlmProvider, CancellationToken, Task<TPrompt>> prepareWhileTextLoaded,
+        Func<TPrompt, CancellationToken, Task<TImageResult>> runImageGeneration,
+        Func<TImageResult, Task>? onImageReadyBeforeRestore = null,
+        Func<ImageSwapPhase, Task>? onPhaseChanged = null,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(textModel);
+        ArgumentNullException.ThrowIfNull(prepareWhileTextLoaded);
+        ArgumentNullException.ThrowIfNull(runImageGeneration);
+
+        CancelBackgroundWork();
+        await _gpuGate.WaitAsync(ct);
+
+        bool kvSaved = false;
+        bool textUnloaded = false;
+        bool completedNormally = false;
+
+        try
+        {
+            _currentWorkload = InferenceWorkloadKind.Image;
+
+            // 1. Save active chapter KV cache BEFORE auxiliary visual-prompt call (Phase 0 takeaway #1)
+            if (!string.IsNullOrWhiteSpace(kvCacheFilename))
+            {
+                await NotifyPhaseAsync(onPhaseChanged, ImageSwapPhase.SavingKvCache);
+                var saveRes = await _textProvider.SaveSlotCacheAsync(textModel, kvCacheFilename, ct: ct);
+                kvSaved = saveRes.Success;
+                if (!kvSaved)
+                {
+                    _logger?.LogDebug(
+                        "KV cache save skipped or failed for {Model} ({Filename}): {Error}",
+                        textModel, kvCacheFilename, saveRes.Error);
+                }
+            }
+
+            // 2. Build visual prompt using the still-loaded text LLM
+            await NotifyPhaseAsync(onPhaseChanged, ImageSwapPhase.BuildingVisualPrompt);
+            Volatile.Write(ref _activeTextModel, textModel);
+            var promptData = await prepareWhileTextLoaded(_textProvider, ct);
+
+            // 3. Unload text model and wait for router-mode confirmation before queueing ComfyUI
+            await NotifyPhaseAsync(onPhaseChanged, ImageSwapPhase.UnloadingTextModel);
+            await _textProvider.UnloadAsync(textModel, ct);
+            Volatile.Write(ref _activeTextModel, null);
+            textUnloaded = true;
+
+            // 4. Run image generation (ComfyUiClient frees its own VRAM in its finally block)
+            await NotifyPhaseAsync(onPhaseChanged, ImageSwapPhase.GeneratingImage);
+            var imageResult = await runImageGeneration(promptData, ct);
+
+            // 5. Deliver the generated image immediately while we restore the narrator model
+            if (onImageReadyBeforeRestore is not null)
+                await onImageReadyBeforeRestore(imageResult);
+
+            completedNormally = true;
+            return imageResult;
+        }
+        finally
+        {
+            try
+            {
+                if (textUnloaded)
+                {
+                    await SafeNotifyPhaseAsync(onPhaseChanged, ImageSwapPhase.RestoringTextModel);
+                    using var restoreCts = new CancellationTokenSource(_restoreTimeout);
+                    try
+                    {
+                        await _textProvider.LoadAsync(textModel, restoreCts.Token);
+                        Volatile.Write(ref _activeTextModel, textModel);
+
+                        if (kvSaved && !string.IsNullOrWhiteSpace(kvCacheFilename))
+                        {
+                            var restoreRes = await _textProvider.RestoreSlotCacheAsync(
+                                textModel, kvCacheFilename, ct: restoreCts.Token);
+                            if (!restoreRes.Success)
+                            {
+                                _logger?.LogWarning(
+                                    "KV cache restore failed for {Model} ({Filename}): {Error}",
+                                    textModel, kvCacheFilename, restoreRes.Error);
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogError(
+                            ex,
+                            "Failed to restore text model {Model} after image workload.",
+                            textModel);
+                    }
+                }
+                else if (kvSaved && !string.IsNullOrWhiteSpace(kvCacheFilename))
+                {
+                    // Prompt builder failed/cancelled before unload; restore chapter KV prefix best-effort
+                    using var restoreCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    try
+                    {
+                        await _textProvider.RestoreSlotCacheAsync(textModel, kvCacheFilename, ct: restoreCts.Token);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogWarning(ex, "Best-effort KV cache restore failed after pre-unload abort.");
+                    }
+                }
+
+                if (completedNormally)
+                    await SafeNotifyPhaseAsync(onPhaseChanged, ImageSwapPhase.Completed);
+            }
+            finally
+            {
+                _currentWorkload = InferenceWorkloadKind.Idle;
+                _gpuGate.Release();
+            }
+        }
+    }
+
+    private static async Task NotifyPhaseAsync(Func<ImageSwapPhase, Task>? callback, ImageSwapPhase phase)
+    {
+        if (callback is not null)
+            await callback(phase);
+    }
+
+    private async Task SafeNotifyPhaseAsync(Func<ImageSwapPhase, Task>? callback, ImageSwapPhase phase)
+    {
+        if (callback is null)
+            return;
+        try
+        {
+            await callback(phase);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "Ignoring error in ImageSwapPhase callback for {Phase}.", phase);
         }
     }
 

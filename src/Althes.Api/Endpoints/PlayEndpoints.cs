@@ -73,8 +73,10 @@ public static class PlayEndpoints
             IInferenceCoordinator coordinator,
             ChapterSessionEngine engine,
             PlaySessionManager manager,
+            ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
+            var logger = loggerFactory.CreateLogger("Althes.Api.PlayEndpoints");
             var story = await repo.GetStoryAsync(storyId, ct);
             if (story is null)
             {
@@ -106,8 +108,9 @@ public static class PlayEndpoints
                 var state = await BuildPlayStateAsync(storyId, story, repo, llm, coordinator, engine, manager, ct);
                 await WriteSseEventAsync(http, "state", state, ct);
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex)
             {
+                logger.LogError(ex, "SSE open chapter failed (LLM HTTP error) for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = "El motor LLM local no responde. Verifica que llama-server esté activo." }, ct);
             }
             catch (OperationCanceledException)
@@ -116,6 +119,7 @@ public static class PlayEndpoints
             }
             catch (Exception ex)
             {
+                logger.LogError(ex, "SSE open chapter failed unexpectedly for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = ex.Message }, ct);
             }
             finally
@@ -134,8 +138,10 @@ public static class PlayEndpoints
             IStoryRepository repo,
             ChapterSessionEngine engine,
             PlaySessionManager manager,
+            ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
+            var logger = loggerFactory.CreateLogger("Althes.Api.PlayEndpoints");
             if (string.IsNullOrWhiteSpace(req.PlayerText))
             {
                 http.Response.StatusCode = StatusCodes.Status400BadRequest;
@@ -189,8 +195,9 @@ public static class PlayEndpoints
                     metrics = MapMetrics(result.NarrationMetrics)
                 }, ct);
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex)
             {
+                logger.LogError(ex, "SSE submit turn failed (LLM HTTP error) for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = "El motor LLM local no responde. Verifica que llama-server esté activo." }, ct);
                 return;
             }
@@ -200,6 +207,7 @@ public static class PlayEndpoints
             }
             catch (Exception ex)
             {
+                logger.LogError(ex, "SSE submit turn failed unexpectedly for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = ex.Message }, ct);
                 return;
             }
@@ -275,8 +283,10 @@ public static class PlayEndpoints
             HttpContext http,
             ChapterSessionEngine engine,
             PlaySessionManager manager,
+            ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
+            var logger = loggerFactory.CreateLogger("Althes.Api.PlayEndpoints");
             PrepareSseResponse(http);
             Task<IReadOnlyList<string>>? suggestionsTask = null;
             string? turnId = null;
@@ -313,8 +323,9 @@ public static class PlayEndpoints
                     metrics = MapMetrics(result.NarrationMetrics)
                 }, ct);
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex)
             {
+                logger.LogError(ex, "SSE regenerate turn failed (LLM HTTP error) for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = "El motor LLM local no responde." }, ct);
                 return;
             }
@@ -324,6 +335,7 @@ public static class PlayEndpoints
             }
             catch (Exception ex)
             {
+                logger.LogError(ex, "SSE regenerate turn failed unexpectedly for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = ex.Message }, ct);
                 return;
             }
@@ -396,8 +408,10 @@ public static class PlayEndpoints
             IStoryRepository repo,
             ChapterSessionEngine engine,
             PlaySessionManager manager,
+            ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
+            var logger = loggerFactory.CreateLogger("Althes.Api.PlayEndpoints");
             PrepareSseResponse(http);
 
             var storyLock = manager.GetStoryLock(storyId);
@@ -431,8 +445,9 @@ public static class PlayEndpoints
                 var reviewDto = await BuildReviewDtoAsync(storyId, draft, repo, ct);
                 await WriteSseEventAsync(http, "review", reviewDto, ct);
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex)
             {
+                logger.LogError(ex, "SSE chapter close/prepare failed (LLM HTTP error) for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = "El motor LLM local no responde para extraer la memoria del capítulo." }, ct);
             }
             catch (OperationCanceledException)
@@ -441,6 +456,7 @@ public static class PlayEndpoints
             }
             catch (Exception ex)
             {
+                logger.LogError(ex, "SSE chapter close/prepare failed unexpectedly for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = ex.Message }, ct);
             }
             finally
