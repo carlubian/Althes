@@ -246,7 +246,7 @@ try {
         }
 
         $presetFile = Join-Path $logsDir 'llama-presets.ini'
-        Set-Content -Path $presetFile -Value ($presetLines -join "`r`n") -Encoding UTF8
+        [System.IO.File]::WriteAllText($presetFile, ($presetLines -join "`r`n"), [System.Text.UTF8Encoding]::new($false))
 
         $llamaLogOut = Join-Path $logsDir 'llama-server.out.log'
         $llamaLogErr = Join-Path $logsDir 'llama-server.err.log'
@@ -333,7 +333,7 @@ try {
             }
             if ($extraYamlLines.Count -gt 0) {
                 $extraYamlPath = Join-Path $logsDir 'comfyui-extra-model-paths.yaml'
-                Set-Content -Path $extraYamlPath -Value ($extraYamlLines -join "`r`n") -Encoding UTF8
+                [System.IO.File]::WriteAllText($extraYamlPath, ($extraYamlLines -join "`r`n"), [System.Text.UTF8Encoding]::new($false))
                 $comfyArgs += @('--extra-model-paths-config', "`"$extraYamlPath`"")
             }
 
