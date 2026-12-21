@@ -23,7 +23,7 @@ import {
   Users,
   Wand2,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, getImageUrl } from '../api/client';
 import type {
   CastMemberDto,
   CastStatus,
@@ -149,6 +149,7 @@ export function ManageStoryPage() {
   const [locAtm, setLocAtm] = useState('');
   const [locNotable, setLocNotable] = useState('');
   const [locDiscovered, setLocDiscovered] = useState(false);
+  const [uploadingLocImage, setUploadingLocImage] = useState(false);
 
   const load = async () => {
     if (!storyId) return;
@@ -599,6 +600,33 @@ export function ManageStoryPage() {
     }
   };
 
+  const handleUploadStoryLocImage = async (file: File | undefined) => {
+    if (!editingLoc || !file) return;
+    setUploadingLocImage(true);
+    try {
+      const updated = await api.uploadStoryLocationImage(storyId, editingLoc.id, file);
+      setEditingLoc(updated);
+      notify('Foto de referencia actualizada para esta historia.', 'success');
+      await load();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'No se pudo subir la imagen.', 'error');
+    } finally {
+      setUploadingLocImage(false);
+    }
+  };
+
+  const handleDeleteStoryLocImage = async () => {
+    if (!editingLoc || !editingLoc.referenceImagePath) return;
+    try {
+      const updated = await api.deleteStoryLocationImage(storyId, editingLoc.id);
+      setEditingLoc(updated);
+      notify('Foto de referencia eliminada de esta historia.', 'info');
+      await load();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'No se pudo eliminar la imagen.', 'error');
+    }
+  };
+
   const handleResolveConflict = async (
     item: ConflictDetailDto,
     resolution: 'KeepExisting' | 'AcceptProposed' | 'Dismissed',
@@ -943,16 +971,26 @@ export function ManageStoryPage() {
                 description="Añade localizaciones desde tu biblioteca o crea lugares exclusivos de esta historia."
               />
             ) : (
-              data.locations.map((l) => (
+              data.locations.map((l) => {
+                const locImgUrl = getImageUrl(l.referenceImagePath);
+                return (
                 <div key={l.id} className="al-card al-card--solid" style={{ padding: '1rem 1.2rem', gap: 8 }}>
-                  <div className="al-row" style={{ justifyContent: 'space-between' }}>
-                    <div>
-                      <div style={{ fontWeight: 600 }}>{l.name}</div>
-                      <div className="al-row" style={{ gap: 6, marginTop: 4 }}>
-                        <Badge tone={l.discovered ? 'sea' : 'neutral'}>
-                          {l.discovered ? 'Descubierto' : 'No descubierto'}
-                        </Badge>
-                        {!l.sourceLocationId && <Badge tone="azure">Solo en historia</Badge>}
+                  <div className="al-row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
+                    <div className="al-row" style={{ gap: 12, flexWrap: 'nowrap' }}>
+                      {locImgUrl && (
+                        <div className="al-ref-thumb al-ref-thumb--compact">
+                          <img src={locImgUrl} alt={l.name} />
+                        </div>
+                      )}
+                      <div>
+                        <div style={{ fontWeight: 600 }}>{l.name}</div>
+                        <div className="al-row" style={{ gap: 6, marginTop: 4 }}>
+                          <Badge tone={l.discovered ? 'sea' : 'neutral'}>
+                            {l.discovered ? 'Descubierto' : 'No descubierto'}
+                          </Badge>
+                          {!l.sourceLocationId && <Badge tone="azure">Solo en historia</Badge>}
+                          {l.referenceImagePath && <Badge tone="aqua">Foto ref.</Badge>}
+                        </div>
                       </div>
                     </div>
                     <div className="al-row" style={{ gap: 2 }}>
@@ -989,7 +1027,8 @@ export function ManageStoryPage() {
                   </div>
                   {l.description && <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>{l.description}</p>}
                 </div>
-              ))
+                );
+              })
             )}
           </section>
         </div>
@@ -1506,6 +1545,63 @@ export function ManageStoryPage() {
           checked={locDiscovered}
           onChange={setLocDiscovered}
         />
+
+        {editingLoc && (
+          <>
+            <hr className="al-divider" />
+            <div className="al-stack" style={{ gap: 8 }}>
+              <div>
+                <div className="al-field__label">Foto de referencia de esta historia</div>
+                <div className="al-field__hint">
+                  Aislada en esta historia: cambiarla aquí no modifica la biblioteca reutilizable.
+                </div>
+              </div>
+              <div className="al-ref-preview">
+                {getImageUrl(editingLoc.referenceImagePath) ? (
+                  <img
+                    className="al-ref-preview__img"
+                    src={getImageUrl(editingLoc.referenceImagePath)!}
+                    alt={editingLoc.name}
+                  />
+                ) : (
+                  <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+                    Sin foto de referencia asignada.
+                  </span>
+                )}
+                <div className="al-row" style={{ justifyContent: 'space-between' }}>
+                  <label className="al-btn al-btn--outline al-btn--sm al-upload-label">
+                    <Upload size={14} />
+                    {uploadingLocImage
+                      ? 'Subiendo...'
+                      : editingLoc.referenceImagePath
+                        ? 'Reemplazar foto'
+                        : 'Subir foto'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={uploadingLocImage}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        void handleUploadStoryLocImage(file);
+                      }}
+                    />
+                  </label>
+                  {editingLoc.referenceImagePath && (
+                    <button
+                      type="button"
+                      className="al-btn al-btn--ghost al-btn--sm"
+                      onClick={handleDeleteStoryLocImage}
+                    >
+                      <Trash2 size={14} />
+                      Quitar foto
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
       </Dialog>
 
       <Dialog

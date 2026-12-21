@@ -3,6 +3,7 @@ using System.Text.Json;
 using Althes.Domain;
 using Althes.Inference;
 using Althes.Memory;
+using Microsoft.Extensions.Logging;
 
 namespace Althes.Session;
 
@@ -20,15 +21,18 @@ public sealed class ChapterSessionEngine
     private readonly SuggestionEngine _suggestionEngine;
     private readonly GoalCheckEngine _goalCheckEngine;
     private readonly ITokenEstimator _tokenEstimator;
+    private readonly ILogger<ChapterExtractor>? _extractorLogger;
 
     public ChapterSessionEngine(
         IStoryRepository repo,
         IInferenceCoordinator coordinator,
-        ITokenEstimator? tokenEstimator = null)
+        ITokenEstimator? tokenEstimator = null,
+        ILogger<ChapterExtractor>? extractorLogger = null)
     {
         _repo = repo;
         _coordinator = coordinator;
         _tokenEstimator = tokenEstimator ?? new HeuristicTokenEstimator();
+        _extractorLogger = extractorLogger;
         _memorySelector = new MemorySelector(repo, _tokenEstimator);
         _promptBuilder = new ChapterPromptBuilder();
         _suggestionEngine = new SuggestionEngine(coordinator, _promptBuilder);
@@ -411,7 +415,7 @@ public sealed class ChapterSessionEngine
         }
 
         var coordinatedLlm = new CoordinatedLlmProvider(_coordinator, InferencePriority.Foreground);
-        var pipeline = new ChapterMemoryPipeline(_repo, coordinatedLlm, _tokenEstimator);
+        var pipeline = new ChapterMemoryPipeline(_repo, coordinatedLlm, _tokenEstimator, _extractorLogger);
 
         var extractionDraft = await pipeline.ExtractAndValidateChapterAsync(
             session.Story.Id,
@@ -562,7 +566,7 @@ public sealed class ChapterSessionEngine
             : chapterSummaryOverride.Trim();
 
         var coordinatedLlm = new CoordinatedLlmProvider(_coordinator, InferencePriority.Foreground);
-        var pipeline = new ChapterMemoryPipeline(_repo, coordinatedLlm, _tokenEstimator);
+        var pipeline = new ChapterMemoryPipeline(_repo, coordinatedLlm, _tokenEstimator, _extractorLogger);
 
         var report = await pipeline.CommitChapterAsync(
             session.Story.Id,
@@ -721,7 +725,7 @@ public sealed class ChapterSessionEngine
 
         // Run ChapterMemoryPipeline through the coordinator so it shares the single-GPU gate
         var coordinatedLlm = new CoordinatedLlmProvider(_coordinator, InferencePriority.Foreground);
-        var pipeline = new ChapterMemoryPipeline(_repo, coordinatedLlm, _tokenEstimator);
+        var pipeline = new ChapterMemoryPipeline(_repo, coordinatedLlm, _tokenEstimator, _extractorLogger);
 
         var report = await pipeline.ProcessChapterAsync(
             session.Story.Id,

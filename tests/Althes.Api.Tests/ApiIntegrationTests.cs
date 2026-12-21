@@ -17,6 +17,7 @@ namespace Althes.Api.Tests;
 public sealed class AlthesApiFactory : WebApplicationFactory<Program>
 {
     public string TempDbPath { get; } = Path.Combine(Path.GetTempPath(), $"althes-api-test-{Guid.NewGuid():N}.db");
+    public string TempImagesRoot { get; } = Path.Combine(Path.GetTempPath(), $"althes-api-images-{Guid.NewGuid():N}");
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -25,6 +26,7 @@ public sealed class AlthesApiFactory : WebApplicationFactory<Program>
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Althes:DatabasePath"] = TempDbPath,
+                ["Althes:ImagesRootPath"] = TempImagesRoot,
                 ["Althes:DefaultModel"] = "stub-model"
             });
         });
@@ -47,6 +49,7 @@ public sealed class AlthesApiFactory : WebApplicationFactory<Program>
             try { if (File.Exists(TempDbPath)) File.Delete(TempDbPath); } catch { }
             try { if (File.Exists(TempDbPath + "-wal")) File.Delete(TempDbPath + "-wal"); } catch { }
             try { if (File.Exists(TempDbPath + "-shm")) File.Delete(TempDbPath + "-shm"); } catch { }
+            try { if (Directory.Exists(TempImagesRoot)) Directory.Delete(TempImagesRoot, recursive: true); } catch { }
         }
     }
 
@@ -399,5 +402,113 @@ public sealed class ApiIntegrationTests : IClassFixture<AlthesApiFactory>
         Assert.False(resetManage.Locations.Single(l => l.Name == "Titán").Discovered);
         Assert.Single(resetManage.Goals);
         Assert.Equal(GoalStatus.Active, resetManage.Goals[0].Status);
+    }
+
+    [Fact]
+    public async Task StoryLifecycle_IsolatesLocationImages_AndCleansUpFilesOnResetAndDelete()
+    {
+        byte[] minimalPng = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D];
+
+        var prot = await (await _client.PostAsJsonAsync("/api/v1/characters", new CharacterUpsertRequest
+        {
+            Name = "Elena",
+            IsProtagonist = true
+        })).Content.ReadFromJsonAsync<CharacterDto>(JsonOpts);
+
+        var libLoc = await (await _client.PostAsJsonAsync("/api/v1/locations", new LocationUpsertRequest
+        {
+            Name = "Terraza",
+            Description = "Terraza frente al mar."
+        })).Content.ReadFromJsonAsync<Location>(JsonOpts);
+
+        // Seed library location image + character portrait on disk
+        string libLocImgPath;
+        string portraitPath;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var repo = scope.ServiceProvider.GetRequiredService<IStoryRepository>();
+            var storage = scope.ServiceProvider.GetRequiredService<ILocalImageStorage>();
+
+            await using (var s = new MemoryStream(minimalPng))
+                libLocImgPath = (await storage.SaveAsync(ext => ImagePathConvention.GetLocationImageRelativePath(libLoc!.Id, "ref", ext), s)).RelativePath;
+            await repo.SaveLocationAsync(libLoc! with { ReferenceImagePath = libLocImgPath });
+
+            await using (var s = new MemoryStream(minimalPng))
+                portraitPath = (await storage.SaveAsync(ext => ImagePathConvention.GetPortraitRelativePath(prot!.Id, "port-1", ext), s)).RelativePath;
+            await repo.SavePortraitAsync(new Portrait { Id = "port-1", CharacterId = prot!.Id, VisualStyle = "Realistic", FilePath = portraitPath, IsPrimary = true });
+        }
+
+        // Create story -> copies library location image into story-isolated path
+        var story = await (await _client.PostAsJsonAsync("/api/v1/stories", new StoryCreateRequest
+        {
+            Title = "Verano en la costa",
+            Premise = "Historia de prueba con imágenes.",
+            VisualStyle = "Realistic",
+            ProtagonistCharacterId = prot!.Id,
+            LocationIds = [libLoc!.Id],
+            DiscoveredLocationIds = [libLoc.Id]
+        })).Content.ReadFromJsonAsync<Story>(JsonOpts);
+
+        var manage = await _client.GetFromJsonAsync<StoryManageDto>($"/api/v1/stories/{story!.Id}/manage", JsonOpts);
+        var storyLocImg = manage!.Locations.Single().ReferenceImagePath;
+        Assert.NotNull(storyLocImg);
+        Assert.NotEqual(libLocImgPath, storyLocImg);
+        Assert.StartsWith($"images/stories/{story.Id}/locations/", storyLocImg);
+
+        // Duplicate story -> creates another independent copy
+        var dupStory = await (await _client.PostAsJsonAsync($"/api/v1/stories/{story.Id}/duplicate", new StoryDuplicateRequest { Title = "Copia" }))
+            .Content.ReadFromJsonAsync<Story>(JsonOpts);
+        var dupManage = await _client.GetFromJsonAsync<StoryManageDto>($"/api/v1/stories/{dupStory!.Id}/manage", JsonOpts);
+        var dupLocImg = dupManage!.Locations.Single().ReferenceImagePath;
+        Assert.NotNull(dupLocImg);
+        Assert.NotEqual(storyLocImg, dupLocImg);
+        Assert.StartsWith($"images/stories/{dupStory.Id}/locations/", dupLocImg);
+
+        // Seed a generated chapter scene image + play-invented location image on original story
+        string sceneImgPath;
+        string inventedLocImgPath;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var repo = scope.ServiceProvider.GetRequiredService<IStoryRepository>();
+            var storage = scope.ServiceProvider.GetRequiredService<ILocalImageStorage>();
+
+            await repo.SaveChapterAsync(new Chapter { Id = "ch-img-1", StoryId = story.Id, Number = 1, Title = "Cap 1" });
+            await repo.SaveTurnAsync(new Turn { Id = "t-img-1", ChapterId = "ch-img-1", TurnNumber = 1, PlayerText = "Hola", NarratorText = "Hola" });
+
+            await using (var s = new MemoryStream(minimalPng))
+                sceneImgPath = (await storage.SaveAsync(ext => ImagePathConvention.GetSceneImageRelativePath(story.Id, 1, "scene-1", ext), s)).RelativePath;
+            await repo.SaveImageAsync(new StoryImage { Id = "scene-1", StoryId = story.Id, TurnId = "t-img-1", FilePath = sceneImgPath, Status = ImageStatus.Ready });
+
+            await using (var s = new MemoryStream(minimalPng))
+                inventedLocImgPath = (await storage.SaveAsync(ext => ImagePathConvention.GetStoryLocationImageRelativePath(story.Id, "sloc-ai", "ref", ext), s)).RelativePath;
+            await repo.SaveStoryLocationAsync(new StoryLocation { Id = "sloc-ai", StoryId = story.Id, Name = "Cala inventada", ReferenceImagePath = inventedLocImgPath, EditedByUser = false });
+        }
+
+        // Reset original story -> wipes chapter scene image and play-invented location image, preserves initial location image
+        var resetResp = await _client.PostAsync($"/api/v1/stories/{story.Id}/reset", null);
+        resetResp.EnsureSuccessStatusCode();
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var storage = scope.ServiceProvider.GetRequiredService<ILocalImageStorage>();
+            Assert.False(storage.TryGetFile(sceneImgPath, out _, out _));
+            Assert.False(storage.TryGetFile(inventedLocImgPath, out _, out _));
+            Assert.True(storage.TryGetFile(storyLocImg!, out _, out _));
+            Assert.True(storage.TryGetFile(dupLocImg!, out _, out _));
+        }
+
+        // Delete original story, library location, and portrait -> files cleaned up, duplicate story unaffected
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync($"/api/v1/stories/{story.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync($"/api/v1/locations/{libLoc.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync($"/api/v1/characters/{prot.Id}/portraits/port-1")).StatusCode);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var storage = scope.ServiceProvider.GetRequiredService<ILocalImageStorage>();
+            Assert.False(storage.TryGetFile(storyLocImg!, out _, out _));
+            Assert.False(storage.TryGetFile(libLocImgPath, out _, out _));
+            Assert.False(storage.TryGetFile(portraitPath, out _, out _));
+            Assert.True(storage.TryGetFile(dupLocImg!, out _, out _));
+        }
     }
 }

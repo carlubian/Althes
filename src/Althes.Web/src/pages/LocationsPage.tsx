@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
-import { MapPin, Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { api } from '../api/client';
+import { Image, MapPin, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { api, getImageUrl } from '../api/client';
 import type { LocationDto, LocationUpsertRequest } from '../api/types';
 import { ShellContext } from '../components/AppShell';
 import { Badge, Dialog, EmptyState, useToast } from '../components/ui';
@@ -26,6 +26,7 @@ export function LocationsPage() {
   const [editing, setEditing] = useState<LocationDto | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -119,6 +120,33 @@ export function LocationsPage() {
     }
   };
 
+  const handleUploadLocationImage = async (file: File | undefined) => {
+    if (!editing || !file) return;
+    setUploadingImage(true);
+    try {
+      const updated = await api.uploadLocationImage(editing.id, file);
+      setEditing(updated);
+      setItems((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      notify('Foto de referencia subida correctamente.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'No se pudo subir la imagen.', 'error');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const handleDeleteLocationImage = async () => {
+    if (!editing || !editing.referenceImagePath) return;
+    try {
+      const updated = await api.deleteLocationImage(editing.id);
+      setEditing(updated);
+      setItems((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      notify('Foto de referencia eliminada.', 'info');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'No se pudo eliminar la imagen.', 'error');
+    }
+  };
+
   return (
     <>
       <div className="al-toolbar">
@@ -153,50 +181,62 @@ export function LocationsPage() {
         />
       ) : (
         <div className="al-grid">
-          {visible.map((loc) => (
-            <article key={loc.id} className="al-card al-card--interactive">
-              <div className="al-card__header">
-                <div>
-                  <h3 className="al-card__title">{loc.name}</h3>
-                  {loc.atmosphere && <div className="al-card__sub">{loc.atmosphere}</div>}
+          {visible.map((loc) => {
+            const imgUrl = getImageUrl(loc.referenceImagePath);
+            return (
+              <article key={loc.id} className="al-card al-card--interactive">
+                {imgUrl && (
+                  <div className="al-ref-thumb">
+                    <img src={imgUrl} alt={loc.name} />
+                  </div>
+                )}
+                <div className="al-card__header">
+                  <div>
+                    <h3 className="al-card__title">{loc.name}</h3>
+                    {loc.atmosphere && <div className="al-card__sub">{loc.atmosphere}</div>}
+                  </div>
+                  <div className="al-row" style={{ gap: 2 }}>
+                    <button type="button" className="al-icon-btn" onClick={() => openEdit(loc)} title="Editar">
+                      <Pencil size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="al-icon-btn al-icon-btn--danger"
+                      onClick={() => handleDelete(loc)}
+                      title="Eliminar"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
                 </div>
-                <div className="al-row" style={{ gap: 2 }}>
-                  <button type="button" className="al-icon-btn" onClick={() => openEdit(loc)} title="Editar">
-                    <Pencil size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="al-icon-btn al-icon-btn--danger"
-                    onClick={() => handleDelete(loc)}
-                    title="Eliminar"
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              </div>
 
-              <p className="al-clamp-2" style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
-                {loc.description || 'Sin descripción.'}
-              </p>
+                <p className="al-clamp-2" style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+                  {loc.description || 'Sin descripción.'}
+                </p>
 
-              {loc.notableElements && (
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-                  <strong style={{ color: 'var(--text-primary)' }}>Elementos notables: </strong>
-                  {loc.notableElements}
-                </div>
-              )}
+                {loc.notableElements && (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                    <strong style={{ color: 'var(--text-primary)' }}>Elementos notables: </strong>
+                    {loc.notableElements}
+                  </div>
+                )}
 
-              {loc.tags.length > 0 && (
                 <div className="al-row" style={{ gap: 6 }}>
+                  {loc.referenceImagePath && (
+                    <Badge tone="aqua">
+                      <Image size={11} />
+                      Foto ref.
+                    </Badge>
+                  )}
                   {loc.tags.map((t) => (
                     <Badge key={t} tone="azure">
                       {t}
                     </Badge>
                   ))}
                 </div>
-              )}
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -267,6 +307,69 @@ export function LocationsPage() {
             value={form.notableElements}
             onChange={(e) => setForm({ ...form, notableElements: e.target.value })}
           />
+        </div>
+
+        <hr className="al-divider" />
+
+        <div className="al-stack" style={{ gap: 10 }}>
+          <div>
+            <div className="al-field__label">Foto de referencia (Milestone 2)</div>
+            <div className="al-field__hint">
+              Se copia de forma independiente al añadir este lugar a una historia y guía la arquitectura e iluminación de las escenas.
+            </div>
+          </div>
+
+          {editing ? (
+            <div className="al-ref-preview">
+              {getImageUrl(editing.referenceImagePath) ? (
+                <img
+                  className="al-ref-preview__img"
+                  src={getImageUrl(editing.referenceImagePath)!}
+                  alt={editing.name}
+                />
+              ) : (
+                <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+                  Sin foto de referencia todavía.
+                </span>
+              )}
+              <div className="al-row" style={{ justifyContent: 'space-between' }}>
+                <label className="al-btn al-btn--outline al-btn--sm al-upload-label">
+                  <Upload size={14} />
+                  {uploadingImage
+                    ? 'Subiendo...'
+                    : editing.referenceImagePath
+                      ? 'Reemplazar foto'
+                      : 'Subir foto'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={uploadingImage}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      void handleUploadLocationImage(file);
+                    }}
+                  />
+                </label>
+                {editing.referenceImagePath && (
+                  <button
+                    type="button"
+                    className="al-btn al-btn--ghost al-btn--sm"
+                    onClick={handleDeleteLocationImage}
+                  >
+                    <Trash2 size={14} />
+                    Quitar foto
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="al-portrait-slot">
+              <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+                Guarda la localización primero para subir su foto de referencia.
+              </span>
+            </div>
+          )}
         </div>
       </Dialog>
     </>

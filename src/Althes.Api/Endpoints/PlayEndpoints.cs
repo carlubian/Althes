@@ -31,6 +31,7 @@ public static class PlayEndpoints
             string storyId,
             IStoryRepository repo,
             ILlmProvider llm,
+            IImageGenerator imageGenerator,
             IInferenceCoordinator coordinator,
             ChapterSessionEngine engine,
             PlaySessionManager manager,
@@ -40,7 +41,7 @@ public static class PlayEndpoints
             if (story is null)
                 return Results.NotFound(new { error = "Historia no encontrada." });
 
-            var state = await BuildPlayStateAsync(storyId, story, repo, llm, coordinator, engine, manager, ct);
+            var state = await BuildPlayStateAsync(storyId, story, repo, llm, imageGenerator, coordinator, engine, manager, ct);
             return Results.Ok(state);
         });
 
@@ -70,11 +71,14 @@ public static class PlayEndpoints
             HttpContext http,
             IStoryRepository repo,
             ILlmProvider llm,
+            IImageGenerator imageGenerator,
             IInferenceCoordinator coordinator,
             ChapterSessionEngine engine,
             PlaySessionManager manager,
+            ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
+            var logger = loggerFactory.CreateLogger("Althes.Api.PlayEndpoints");
             var story = await repo.GetStoryAsync(storyId, ct);
             if (story is null)
             {
@@ -103,11 +107,12 @@ public static class PlayEndpoints
                     ct: ct);
 
                 manager.SetSession(storyId, session);
-                var state = await BuildPlayStateAsync(storyId, story, repo, llm, coordinator, engine, manager, ct);
+                var state = await BuildPlayStateAsync(storyId, story, repo, llm, imageGenerator, coordinator, engine, manager, ct);
                 await WriteSseEventAsync(http, "state", state, ct);
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex)
             {
+                logger.LogError(ex, "SSE open chapter failed (LLM HTTP error) for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = "El motor LLM local no responde. Verifica que llama-server esté activo." }, ct);
             }
             catch (OperationCanceledException)
@@ -116,6 +121,7 @@ public static class PlayEndpoints
             }
             catch (Exception ex)
             {
+                logger.LogError(ex, "SSE open chapter failed unexpectedly for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = ex.Message }, ct);
             }
             finally
@@ -134,8 +140,10 @@ public static class PlayEndpoints
             IStoryRepository repo,
             ChapterSessionEngine engine,
             PlaySessionManager manager,
+            ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
+            var logger = loggerFactory.CreateLogger("Althes.Api.PlayEndpoints");
             if (string.IsNullOrWhiteSpace(req.PlayerText))
             {
                 http.Response.StatusCode = StatusCodes.Status400BadRequest;
@@ -189,8 +197,9 @@ public static class PlayEndpoints
                     metrics = MapMetrics(result.NarrationMetrics)
                 }, ct);
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex)
             {
+                logger.LogError(ex, "SSE submit turn failed (LLM HTTP error) for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = "El motor LLM local no responde. Verifica que llama-server esté activo." }, ct);
                 return;
             }
@@ -200,6 +209,7 @@ public static class PlayEndpoints
             }
             catch (Exception ex)
             {
+                logger.LogError(ex, "SSE submit turn failed unexpectedly for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = ex.Message }, ct);
                 return;
             }
@@ -273,10 +283,14 @@ public static class PlayEndpoints
         api.MapPost("/stories/{storyId}/play/turns/last/regenerate", async (
             string storyId,
             HttpContext http,
+            IStoryRepository repo,
+            ILocalImageStorage imageStorage,
             ChapterSessionEngine engine,
             PlaySessionManager manager,
+            ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
+            var logger = loggerFactory.CreateLogger("Althes.Api.PlayEndpoints");
             PrepareSseResponse(http);
             Task<IReadOnlyList<string>>? suggestionsTask = null;
             string? turnId = null;
@@ -306,6 +320,9 @@ public static class PlayEndpoints
                 turnId = result.Turn.Id;
                 suggestionsTask = result.SuggestionsTask;
 
+                // Clean up stale scene images generated for the discarded narration of this turn
+                await DeleteTurnImagesAsync(repo, imageStorage, result.Turn.Id, ct);
+
                 await WriteSseEventAsync(http, "turn", new
                 {
                     turn = MapTurn(result.Turn),
@@ -313,8 +330,9 @@ public static class PlayEndpoints
                     metrics = MapMetrics(result.NarrationMetrics)
                 }, ct);
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex)
             {
+                logger.LogError(ex, "SSE regenerate turn failed (LLM HTTP error) for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = "El motor LLM local no responde." }, ct);
                 return;
             }
@@ -324,6 +342,7 @@ public static class PlayEndpoints
             }
             catch (Exception ex)
             {
+                logger.LogError(ex, "SSE regenerate turn failed unexpectedly for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = ex.Message }, ct);
                 return;
             }
@@ -353,6 +372,8 @@ public static class PlayEndpoints
         api.MapPost("/stories/{storyId}/play/turns/rewind", async (
             string storyId,
             RewindTurnsRequest req,
+            IStoryRepository repo,
+            ILocalImageStorage imageStorage,
             ChapterSessionEngine engine,
             PlaySessionManager manager,
             CancellationToken ct) =>
@@ -365,8 +386,17 @@ public static class PlayEndpoints
                 if (session is null)
                     return Results.BadRequest(new { error = "No hay ningún capítulo abierto." });
 
+                var discardedTurnIds = session.ActiveTurns
+                    .Where(t => t.TurnNumber > req.TargetTurnNumber)
+                    .Select(t => t.Id)
+                    .ToList();
+
                 manager.ClearReviewDraft(storyId);
                 int discarded = await engine.RewindToTurnAsync(session, req.TargetTurnNumber, ct);
+
+                foreach (var discardedId in discardedTurnIds)
+                    await DeleteTurnImagesAsync(repo, imageStorage, discardedId, ct);
+
                 var budget = engine.EstimateBudgetStatus(session, string.Empty);
 
                 return Results.Ok(new RewindTurnsResponse
@@ -396,8 +426,10 @@ public static class PlayEndpoints
             IStoryRepository repo,
             ChapterSessionEngine engine,
             PlaySessionManager manager,
+            ILoggerFactory loggerFactory,
             CancellationToken ct) =>
         {
+            var logger = loggerFactory.CreateLogger("Althes.Api.PlayEndpoints");
             PrepareSseResponse(http);
 
             var storyLock = manager.GetStoryLock(storyId);
@@ -431,8 +463,9 @@ public static class PlayEndpoints
                 var reviewDto = await BuildReviewDtoAsync(storyId, draft, repo, ct);
                 await WriteSseEventAsync(http, "review", reviewDto, ct);
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex)
             {
+                logger.LogError(ex, "SSE chapter close/prepare failed (LLM HTTP error) for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = "El motor LLM local no responde para extraer la memoria del capítulo." }, ct);
             }
             catch (OperationCanceledException)
@@ -441,6 +474,7 @@ public static class PlayEndpoints
             }
             catch (Exception ex)
             {
+                logger.LogError(ex, "SSE chapter close/prepare failed unexpectedly for story {StoryId}.", storyId);
                 await WriteSseEventAsync(http, "error", new { error = ex.Message }, ct);
             }
             finally
@@ -544,6 +578,7 @@ public static class PlayEndpoints
             string storyId,
             IStoryRepository repo,
             ILlmProvider llm,
+            IImageGenerator imageGenerator,
             IInferenceCoordinator coordinator,
             ChapterSessionEngine engine,
             PlaySessionManager manager,
@@ -565,7 +600,7 @@ public static class PlayEndpoints
                 var reopened = await engine.ReopenLatestChapterAsync(storyId, manager.CreateSessionOptions(), ct);
                 manager.SetSession(storyId, reopened);
 
-                var state = await BuildPlayStateAsync(storyId, story, repo, llm, coordinator, engine, manager, ct);
+                var state = await BuildPlayStateAsync(storyId, story, repo, llm, imageGenerator, coordinator, engine, manager, ct);
                 return Results.Ok(state);
             }
             catch (InvalidOperationException ex)
@@ -612,11 +647,26 @@ public static class PlayEndpoints
         }
     }
 
+    private static async Task DeleteTurnImagesAsync(
+        IStoryRepository repo,
+        ILocalImageStorage imageStorage,
+        string turnId,
+        CancellationToken ct)
+    {
+        var images = await repo.ListImagesByTurnAsync(turnId, ct);
+        foreach (var img in images)
+        {
+            await repo.DeleteImageAsync(img.Id, ct);
+            imageStorage.DeleteFile(img.FilePath);
+        }
+    }
+
     private static async Task<PlayStateDto> BuildPlayStateAsync(
         string storyId,
         Story story,
         IStoryRepository repo,
         ILlmProvider llm,
+        IImageGenerator imageGenerator,
         IInferenceCoordinator coordinator,
         ChapterSessionEngine engine,
         PlaySessionManager manager,
@@ -652,6 +702,18 @@ public static class PlayEndpoints
             llmReachable = false;
         }
 
+        bool comfyUiReachable = false;
+        try
+        {
+            using var comfyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            comfyCts.CancelAfter(TimeSpan.FromSeconds(2));
+            comfyUiReachable = await imageGenerator.IsHealthyAsync(comfyCts.Token);
+        }
+        catch
+        {
+            comfyUiReachable = false;
+        }
+
         var draft = manager.GetReviewDraft(storyId);
         bool hasPendingDraft = draft is not null
             && openSession is not null
@@ -667,6 +729,7 @@ public static class PlayEndpoints
             CanReopenLatest = !hasOpen && hasClosed,
             NextChapterNumber = nextNum,
             LlmReachable = llmReachable,
+            ComfyUiReachable = comfyUiReachable,
             CurrentWorkload = coordinator.CurrentWorkload.ToString(),
             HasPendingReviewDraft = hasPendingDraft
         };

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Althes.Domain;
 using Althes.Inference;
+using Microsoft.Extensions.Logging;
 
 namespace Althes.Memory;
 
@@ -22,10 +23,12 @@ public sealed class ChapterExtractor
     };
 
     private readonly ILlmProvider _llm;
+    private readonly ILogger<ChapterExtractor>? _logger;
 
-    public ChapterExtractor(ILlmProvider llm)
+    public ChapterExtractor(ILlmProvider llm, ILogger<ChapterExtractor>? logger = null)
     {
         _llm = llm;
+        _logger = logger;
     }
 
     public async Task<ChapterExtractionOutput> ExtractAsync(
@@ -52,27 +55,62 @@ public sealed class ChapterExtractor
                 new LlmMessage(LlmRole.User, userPrompt)
             ],
             Temperature = 0.1,
-            MaxTokens = 4096,
+            MaxTokens = 6144,
             JsonSchema = ExtractionSchemas.ChapterExtractionJsonSchema,
             JsonSchemaName = "chapter_extraction",
             EnableThinking = enableThinking
         };
 
         var response = await _llm.CompleteAsync(request, ct);
-        var (summary, changes) = ParseExtractionResponse(
-            response.Content,
-            chapter.Id,
-            cast,
-            locations,
-            goals);
+        (string Summary, IReadOnlyList<ProposedChange> Changes) parsed;
+        try
+        {
+            parsed = ParseExtractionResponse(
+                response.Content,
+                chapter.Id,
+                cast,
+                locations,
+                goals);
+        }
+        catch (JsonException ex)
+        {
+            var snippet = BuildDiagnosticSnippet(response.Content);
+            _logger?.LogError(
+                ex,
+                "ChapterExtractor JSON parse failed for chapter {ChapterId} (#{ChapterNumber}). finish_reason={FinishReason}, prompt_tokens={PromptTokens}, completion_tokens={CompletionTokens}, raw_length={RawLength}, raw_snippet={RawSnippet}",
+                chapter.Id,
+                chapter.Number,
+                response.FinishReason ?? "unknown",
+                response.Metrics.PromptTokens,
+                response.Metrics.CompletionTokens,
+                response.Content.Length,
+                snippet);
+
+            var reasonHint = string.Equals(response.FinishReason, "length", StringComparison.OrdinalIgnoreCase)
+                ? "La salida del modelo se truncó por límite de tokens (finish_reason=length)."
+                : $"finish_reason={response.FinishReason ?? "unknown"}.";
+
+            throw new InvalidOperationException(
+                $"No se pudo parsear el JSON de extracción del capítulo {chapter.Number} ({reasonHint}): {ex.Message}",
+                ex);
+        }
 
         return new ChapterExtractionOutput
         {
-            ChapterSummary = summary,
-            ProposedChanges = changes,
+            ChapterSummary = parsed.Summary,
+            ProposedChanges = parsed.Changes,
             RawJson = response.Content,
             Metrics = response.Metrics
         };
+    }
+
+    private static string BuildDiagnosticSnippet(string raw)
+    {
+        if (string.IsNullOrEmpty(raw))
+            return "<empty>";
+        if (raw.Length <= 800)
+            return raw;
+        return $"{raw[..400]} ...[truncated {raw.Length - 800} chars]... {raw[^400..]}";
     }
 
     private static string BuildSystemPrompt(Story story) => $"""

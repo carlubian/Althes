@@ -25,9 +25,16 @@ import type {
   PlayChapterDetailDto,
   PlayStateDto,
   PlayTurnDto,
+  StoryImageDto,
   TurnMetricsDto,
 } from '../api/types';
 import { ChapterCloseReviewModal } from '../components/ChapterCloseReviewModal';
+import {
+  SceneImageLightbox,
+  TurnImageProgressCard,
+  TurnSceneGallery,
+  type ActiveImageGenState,
+} from '../components/TurnSceneImages';
 import { Badge, Dialog, EmptyState, getInitials, useToast } from '../components/ui';
 
 function formatTokens(n: number): string {
@@ -89,7 +96,14 @@ export function PlayChapterPage() {
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [lastCloseInfo, setLastCloseInfo] = useState<CommitCloseChapterResponse | null>(null);
 
+  // Milestone 2: Scene image generation, gallery, and lightbox
+  const [imagesByTurnId, setImagesByTurnId] = useState<Record<string, StoryImageDto[]>>({});
+  const [activeImageGen, setActiveImageGen] = useState<ActiveImageGenState | null>(null);
+  const [deletingImageId, setDeletingImageId] = useState<string | null>(null);
+  const [lightboxItem, setLightboxItem] = useState<{ image: StoryImageDto; turnLabel: string } | null>(null);
+
   const abortRef = useRef<AbortController | null>(null);
+  const imageAbortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -112,9 +126,13 @@ export function PlayChapterPage() {
     setViewingChapterId(null);
     setArchivedChapter(null);
     setLastCloseInfo(null);
+    setImagesByTurnId({});
+    setActiveImageGen(null);
+    setLightboxItem(null);
     void loadPlayState();
     return () => {
       abortRef.current?.abort();
+      imageAbortRef.current?.abort();
     };
   }, [storyId]);
 
@@ -145,6 +163,35 @@ export function PlayChapterPage() {
   const activeChapter = state?.activeChapter ?? null;
   const displayedChapter = viewingChapterId ? archivedChapter : activeChapter;
   const isViewingReadOnly = Boolean(viewingChapterId);
+  const isGeneratingImage = Boolean(activeImageGen);
+  const isBusy = isStreaming || isGeneratingImage || isOpeningChapter;
+
+  // Load persisted scene images for the currently displayed chapter (active or archived)
+  useEffect(() => {
+    if (!storyId || !displayedChapter?.id) {
+      setImagesByTurnId({});
+      return;
+    }
+    let cancelled = false;
+    api
+      .listChapterImages(storyId, displayedChapter.id)
+      .then((list) => {
+        if (cancelled) return;
+        const grouped: Record<string, StoryImageDto[]> = {};
+        for (const img of list) {
+          if (img.status !== 'Ready' || !img.filePath) continue;
+          if (!grouped[img.turnId]) grouped[img.turnId] = [];
+          grouped[img.turnId].push(img);
+        }
+        setImagesByTurnId(grouped);
+      })
+      .catch(() => {
+        if (!cancelled) setImagesByTurnId({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [storyId, displayedChapter?.id]);
 
   const latestTurn = useMemo(() => {
     if (!activeChapter || activeChapter.turns.length === 0) return null;
@@ -211,7 +258,7 @@ export function PlayChapterPage() {
   };
 
   const handleSubmitTurn = async (textOverride?: string) => {
-    if (!storyId || !activeChapter || isStreaming) return;
+    if (!storyId || !activeChapter || isBusy) return;
     const text = (textOverride ?? playerInput).trim();
     if (!text) return;
 
@@ -313,7 +360,7 @@ export function PlayChapterPage() {
   };
 
   const handleRegenerateLastTurn = async () => {
-    if (!storyId || !activeChapter || !latestTurn || isStreaming) return;
+    if (!storyId || !activeChapter || !latestTurn || isBusy) return;
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -340,6 +387,12 @@ export function PlayChapterPage() {
                 turns: prev.activeChapter.turns.map((t) => (t.id === turn.id ? turn : t)),
               },
             };
+          });
+          setImagesByTurnId((prev) => {
+            if (!(turn.id in prev)) return prev;
+            const next = { ...prev };
+            delete next[turn.id];
+            return next;
           });
           setLastMetrics(metrics);
           setIsStreaming(false);
@@ -397,6 +450,14 @@ export function PlayChapterPage() {
           },
         };
       });
+      const keptIds = new Set(res.turns.map((t) => t.id));
+      setImagesByTurnId((prev) => {
+        const next: Record<string, StoryImageDto[]> = {};
+        for (const [tid, imgs] of Object.entries(prev)) {
+          if (keptIds.has(tid)) next[tid] = imgs;
+        }
+        return next;
+      });
       notify(`Rebobinado al turno ${rewindTarget.turnNumber} (${res.discardedCount} turno(s) descartado(s)).`, 'success');
       setRewindTarget(null);
     } catch (err) {
@@ -429,6 +490,146 @@ export function PlayChapterPage() {
     setLastCloseInfo(result);
     setViewingChapterId(null);
     await loadPlayState();
+  };
+
+  const upsertTurnImage = (turnId: string, img: StoryImageDto) => {
+    if (img.status !== 'Ready' || !img.filePath) return;
+    setImagesByTurnId((prev) => {
+      const existing = prev[turnId] ?? [];
+      const idx = existing.findIndex((item) => item.id === img.id);
+      const nextList = idx >= 0 ? existing.map((item) => (item.id === img.id ? img : item)) : [...existing, img];
+      return { ...prev, [turnId]: nextList };
+    });
+  };
+
+  const handleIllustrateTurn = async (turn: PlayTurnDto) => {
+    if (!storyId || !activeChapter || isBusy || isViewingReadOnly) return;
+
+    imageAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    imageAbortRef.current = ctrl;
+
+    setEditingLastTurn(false);
+    setActiveImageGen({
+      turnId: turn.id,
+      chapterId: activeChapter.id,
+      phase: 'SavingKvCache',
+      phaseMessage: 'Preparando ilustración de escena...',
+      currentStep: null,
+      totalSteps: null,
+      progressMessage: null,
+      promptInfo: null,
+      startedAtMs: Date.now(),
+      imageDelivered: false,
+      cancelling: false,
+    });
+
+    try {
+      await api.generateTurnImageStream(
+        storyId,
+        activeChapter.id,
+        turn.id,
+        {},
+        {
+          signal: ctrl.signal,
+          onPhase: (ev) => {
+            setActiveImageGen((prev) =>
+              prev && prev.turnId === turn.id
+                ? { ...prev, phase: ev.phase, phaseMessage: ev.message }
+                : prev,
+            );
+          },
+          onPrompt: (ev) => {
+            setActiveImageGen((prev) =>
+              prev && prev.turnId === turn.id ? { ...prev, promptInfo: ev } : prev,
+            );
+          },
+          onProgress: (ev) => {
+            setActiveImageGen((prev) =>
+              prev && prev.turnId === turn.id
+                ? {
+                    ...prev,
+                    currentStep: ev.currentStep,
+                    totalSteps: ev.totalSteps,
+                    progressMessage: ev.message,
+                  }
+                : prev,
+            );
+          },
+          onImage: (img) => {
+            upsertTurnImage(turn.id, img);
+            setActiveImageGen((prev) =>
+              prev && prev.turnId === turn.id
+                ? {
+                    ...prev,
+                    imageDelivered: true,
+                    phase: 'RestoringTextModel',
+                    phaseMessage: 'Imagen lista. Restaurando narrador en GPU...',
+                  }
+                : prev,
+            );
+          },
+          onDone: (img) => {
+            upsertTurnImage(turn.id, img);
+            setActiveImageGen(null);
+            notify('Ilustración de escena lista.', 'success');
+          },
+          onCancelled: (payload) => {
+            setActiveImageGen(null);
+            notify(payload?.message || 'Generación de imagen cancelada.', 'info');
+          },
+          onError: (msg) => {
+            setActiveImageGen(null);
+            notify(msg || 'Error al generar la ilustración.', 'error');
+          },
+        },
+      );
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        notify(err instanceof Error ? err.message : 'No se pudo generar la ilustración.', 'error');
+        void loadPlayState();
+      }
+    } finally {
+      setActiveImageGen((prev) => (prev && prev.turnId === turn.id ? null : prev));
+      if (imageAbortRef.current === ctrl) imageAbortRef.current = null;
+    }
+  };
+
+  const handleCancelImageGen = async () => {
+    if (!storyId || !activeImageGen || activeImageGen.cancelling) return;
+    const { chapterId, turnId } = activeImageGen;
+    setActiveImageGen((prev) => (prev ? { ...prev, cancelling: true } : prev));
+    try {
+      await api.cancelTurnImage(storyId, chapterId, turnId);
+    } catch {
+      imageAbortRef.current?.abort();
+      imageAbortRef.current = null;
+      setActiveImageGen(null);
+      notify('Generación de imagen cancelada.', 'info');
+    }
+  };
+
+  const handleDeleteTurnImage = async (turnId: string, img: StoryImageDto) => {
+    if (!storyId || !activeChapter || isBusy) return;
+    setDeletingImageId(img.id);
+    try {
+      await api.deleteTurnImage(storyId, activeChapter.id, turnId, img.id);
+      setImagesByTurnId((prev) => {
+        const remaining = (prev[turnId] ?? []).filter((item) => item.id !== img.id);
+        if (remaining.length === 0) {
+          const next = { ...prev };
+          delete next[turnId];
+          return next;
+        }
+        return { ...prev, [turnId]: remaining };
+      });
+      if (lightboxItem?.image.id === img.id) setLightboxItem(null);
+      notify('Ilustración eliminada.', 'info');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'No se pudo eliminar la ilustración.', 'error');
+    } finally {
+      setDeletingImageId(null);
+    }
   };
 
   if (loading) {
@@ -485,6 +686,7 @@ export function PlayChapterPage() {
                 aria-label="Cambiar capítulo visible"
                 className="al-select al-select--compact"
                 value={viewingChapterId ?? activeChapter?.id ?? '__new__'}
+                disabled={isBusy}
                 onChange={(e) => {
                   const val = e.target.value;
                   if (val === '__new__' || (activeChapter && val === activeChapter.id)) {
@@ -525,7 +727,7 @@ export function PlayChapterPage() {
             <button
               type="button"
               className="al-btn al-btn--secondary al-btn--sm"
-              disabled={isStreaming}
+              disabled={isBusy}
               onClick={() => setCloseModalOpen(true)}
             >
               <Check size={14} />
@@ -583,6 +785,9 @@ export function PlayChapterPage() {
               )}
               <Badge tone={state.llmReachable ? 'sea' : 'danger'}>
                 {state.llmReachable ? 'LLM listo' : 'LLM sin conexión'}
+              </Badge>
+              <Badge tone={state.comfyUiReachable ? 'sea' : 'neutral'}>
+                {state.comfyUiReachable ? 'ComfyUI listo' : 'ComfyUI sin conexión'}
               </Badge>
             </div>
           </div>
@@ -761,6 +966,9 @@ export function PlayChapterPage() {
             {displayedChapter.turns.map((turn, idx) => {
               const isLatest = !isViewingReadOnly && idx === displayedChapter.turns.length - 1;
               const isBeingRegenerated = isLatest && isRegenerating;
+              const turnImages = imagesByTurnId[turn.id] ?? [];
+              const turnGen = activeImageGen?.turnId === turn.id ? activeImageGen : null;
+              const turnLabel = turn.turnNumber === 0 ? 'Escena inicial' : `Turno ${turn.turnNumber}`;
               return (
                 <article key={turn.id} className="al-turn-group">
                   {turn.playerText && (
@@ -825,7 +1033,25 @@ export function PlayChapterPage() {
                       <div className="al-prose">{renderParagraphs(turn.narratorText)}</div>
                     )}
 
-                    {/* Per-turn action bar (includes M2 image hook) */}
+                    {/* Inline generated scene images + live GPU swap progress */}
+                    {turnImages.length > 0 && (
+                      <TurnSceneGallery
+                        images={turnImages}
+                        readOnly={isViewingReadOnly}
+                        busy={isBusy}
+                        comfyReachable={state.comfyUiReachable}
+                        deletingImageId={deletingImageId}
+                        onOpenLightbox={(image) => setLightboxItem({ image, turnLabel })}
+                        onRegenerate={() => void handleIllustrateTurn(turn)}
+                        onDelete={(img) => void handleDeleteTurnImage(turn.id, img)}
+                      />
+                    )}
+
+                    {turnGen && (
+                      <TurnImageProgressCard active={turnGen} onCancel={() => void handleCancelImageGen()} />
+                    )}
+
+                    {/* Per-turn action bar */}
                     {!isViewingReadOnly && !editingLastTurn && !isStreaming && (
                       <div className="al-turn__actions">
                         {isLatest ? (
@@ -833,6 +1059,7 @@ export function PlayChapterPage() {
                             <button
                               type="button"
                               className="al-btn al-btn--ghost al-btn--sm"
+                              disabled={isBusy}
                               onClick={() => {
                                 setEditDraft(turn.narratorText);
                                 setEditingLastTurn(true);
@@ -844,6 +1071,7 @@ export function PlayChapterPage() {
                             <button
                               type="button"
                               className="al-btn al-btn--ghost al-btn--sm"
+                              disabled={isBusy}
                               onClick={handleRegenerateLastTurn}
                             >
                               <RefreshCw size={13} />
@@ -854,6 +1082,7 @@ export function PlayChapterPage() {
                           <button
                             type="button"
                             className="al-btn al-btn--ghost al-btn--sm"
+                            disabled={isBusy}
                             onClick={() => setRewindTarget(turn)}
                           >
                             <RotateCcw size={13} />
@@ -863,11 +1092,18 @@ export function PlayChapterPage() {
                         <button
                           type="button"
                           className="al-btn al-btn--ghost al-btn--sm"
-                          disabled
-                          title="La generación de imágenes de escena con coherencia de retrato se activará en el Milestone 2."
+                          disabled={isBusy || !state.comfyUiReachable}
+                          onClick={() => void handleIllustrateTurn(turn)}
+                          title={
+                            !state.comfyUiReachable
+                              ? 'ComfyUI no está conectado. Inícialo antes de ilustrar una escena.'
+                              : turnImages.length > 0
+                                ? 'Generar una nueva ilustración realista para este turno'
+                                : 'Ilustrar esta escena con coherencia de retrato y localización'
+                          }
                         >
                           <ImagePlus size={13} />
-                          Imagen (M2)
+                          {turnImages.length > 0 ? 'Ilustrar otra' : 'Ilustrar escena'}
                         </button>
                       </div>
                     )}
@@ -908,8 +1144,34 @@ export function PlayChapterPage() {
           {/* Sticky Composer + Non-blocking Suggestions */}
           {!isViewingReadOnly && activeChapter && (
             <div className="al-composer-dock">
+              {activeImageGen && (
+                <div className="al-composer-lock-banner">
+                  <div className="al-row" style={{ gap: 8 }}>
+                    <Loader2 size={14} className="al-spin" />
+                    <span>
+                      {activeImageGen.cancelling
+                        ? 'Cancelando ilustración y restaurando narrador...'
+                        : activeImageGen.imageDelivered
+                          ? 'Imagen lista. Restaurando narrador en GPU para continuar...'
+                          : `${activeImageGen.phaseMessage} La entrada de turnos está pausada temporalmente.`}
+                    </span>
+                  </div>
+                  {!activeImageGen.imageDelivered && (
+                    <button
+                      type="button"
+                      className="al-btn al-btn--outline al-btn--sm"
+                      onClick={() => void handleCancelImageGen()}
+                      disabled={activeImageGen.cancelling}
+                    >
+                      <Square size={12} />
+                      Cancelar
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Clickable suggestions strip */}
-              {(activeSuggestions.length > 0 || waitingSuggestions) && !isStreaming && (
+              {(activeSuggestions.length > 0 || waitingSuggestions) && !isBusy && (
                 <div className="al-suggestions">
                   <span className="al-suggestions__label">
                     <Sparkles size={13} />
@@ -949,8 +1211,12 @@ export function PlayChapterPage() {
                       void handleSubmitTurn();
                     }
                   }}
-                  placeholder={`¿Qué hace o dice ${state.protagonist?.name ?? 'tu protagonista'}?`}
-                  disabled={isStreaming}
+                  placeholder={
+                    isGeneratingImage
+                      ? 'Esperando a que termine la ilustración de escena...'
+                      : `¿Qué hace o dice ${state.protagonist?.name ?? 'tu protagonista'}?`
+                  }
+                  disabled={isBusy}
                 />
                 {isStreaming ? (
                   <button
@@ -966,7 +1232,7 @@ export function PlayChapterPage() {
                     type="button"
                     className="al-btn al-btn--primary"
                     onClick={() => void handleSubmitTurn()}
-                    disabled={!playerInput.trim()}
+                    disabled={isBusy || !playerInput.trim()}
                   >
                     <Send size={15} />
                     Enviar
@@ -1065,6 +1331,13 @@ export function PlayChapterPage() {
           al cerrar ese capítulo, devolviéndolo al estado abierto para seguir editándolo o jugando.
         </p>
       </Dialog>
+
+      {/* Scene Image Lightbox */}
+      <SceneImageLightbox
+        image={lightboxItem?.image ?? null}
+        turnLabel={lightboxItem?.turnLabel ?? ''}
+        onClose={() => setLightboxItem(null)}
+      />
 
       {/* End-of-chapter Review Modal */}
       {activeChapter && (

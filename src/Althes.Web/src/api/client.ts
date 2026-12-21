@@ -12,9 +12,13 @@ import type {
   FactDto,
   FactStatus,
   GenerateStoryGoalsResponse,
+  GenerateTurnImageRequest,
   GoalDto,
   GoalLevel,
   GoalStatus,
+  ImagePhaseEvent,
+  ImageProgressEvent,
+  ImagePromptEvent,
   Importance,
   LocationDto,
   LocationUpsertRequest,
@@ -27,6 +31,7 @@ import type {
   RewindTurnsResponse,
   StoryConflictDto,
   StoryDto,
+  StoryImageDto,
   StoryLocationDto,
   StoryManageDto,
   StoryOverviewDto,
@@ -61,6 +66,34 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   return (await resp.json()) as T;
+}
+
+async function uploadMultipart<T>(path: string, formData: FormData): Promise<T> {
+  const resp = await fetch(`/api/v1${path}`, {
+    method: 'POST',
+    body: formData,
+  });
+
+  if (!resp.ok) {
+    let message = `Error HTTP ${resp.status}`;
+    try {
+      const body = await resp.json();
+      if (body?.error) message = body.error;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(message);
+  }
+
+  return (await resp.json()) as T;
+}
+
+export function getImageUrl(relativePath: string | null | undefined): string | null {
+  if (!relativePath) return null;
+  const cleaned = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const withoutPrefix = cleaned.replace(/^images\//i, '');
+  if (!withoutPrefix) return null;
+  return `/api/v1/images/${withoutPrefix}`;
 }
 
 export interface SseHandlers {
@@ -158,6 +191,19 @@ export const api = {
     request<void>(`/characters/${id}`, { method: 'DELETE' }),
   addPortraitSlot: (characterId: string, body: { visualStyle: string; isPrimary: boolean }) =>
     request<Portrait>(`/characters/${characterId}/portraits`, { method: 'POST', body: JSON.stringify(body) }),
+  uploadPortrait: (
+    characterId: string,
+    file: File,
+    options?: { visualStyle?: string; isPrimary?: boolean },
+  ) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (options?.visualStyle) fd.append('visualStyle', options.visualStyle);
+    if (options?.isPrimary !== undefined) fd.append('isPrimary', String(options.isPrimary));
+    return uploadMultipart<Portrait>(`/characters/${characterId}/portraits/upload`, fd);
+  },
+  setPrimaryPortrait: (characterId: string, portraitId: string) =>
+    request<Portrait>(`/characters/${characterId}/portraits/${portraitId}/primary`, { method: 'PUT' }),
   deletePortraitSlot: (characterId: string, portraitId: string) =>
     request<void>(`/characters/${characterId}/portraits/${portraitId}`, { method: 'DELETE' }),
 
@@ -172,6 +218,13 @@ export const api = {
     request<LocationDto>(`/locations/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteLocation: (id: string) =>
     request<void>(`/locations/${id}`, { method: 'DELETE' }),
+  uploadLocationImage: (locationId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return uploadMultipart<LocationDto>(`/locations/${locationId}/image`, fd);
+  },
+  deleteLocationImage: (locationId: string) =>
+    request<LocationDto>(`/locations/${locationId}/image`, { method: 'DELETE' }),
 
   // Stories (Safe)
   listStories: (q?: string) => {
@@ -304,6 +357,15 @@ export const api = {
 
   deleteStoryLocation: (storyId: string, locId: string) =>
     request<void>(`/stories/${storyId}/locations/${locId}`, { method: 'DELETE' }),
+
+  uploadStoryLocationImage: (storyId: string, locId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return uploadMultipart<StoryLocationDto>(`/stories/${storyId}/locations/${locId}/image`, fd);
+  },
+
+  deleteStoryLocationImage: (storyId: string, locId: string) =>
+    request<StoryLocationDto>(`/stories/${storyId}/locations/${locId}/image`, { method: 'DELETE' }),
 
   promoteLocationToLibrary: (storyId: string, locId: string) =>
     request<LocationDto>(`/stories/${storyId}/locations/${locId}/promote-to-library`, { method: 'POST' }),
@@ -481,4 +543,53 @@ export const api = {
 
   reopenLatestChapter: (storyId: string) =>
     request<PlayStateDto>(`/stories/${storyId}/play/chapters/reopen`, { method: 'POST' }),
+
+  // ==========================================
+  // Milestone 2: Scene Images
+  // ==========================================
+  listChapterImages: (storyId: string, chapterId: string) =>
+    request<StoryImageDto[]>(`/stories/${storyId}/chapters/${chapterId}/images`),
+
+  listTurnImages: (storyId: string, chapterId: string, turnId: string) =>
+    request<StoryImageDto[]>(`/stories/${storyId}/chapters/${chapterId}/turns/${turnId}/images`),
+
+  generateTurnImageStream: (
+    storyId: string,
+    chapterId: string,
+    turnId: string,
+    body: GenerateTurnImageRequest,
+    handlers: {
+      onPhase?: (event: ImagePhaseEvent) => void;
+      onPrompt?: (event: ImagePromptEvent) => void;
+      onProgress?: (event: ImageProgressEvent) => void;
+      onImage?: (image: StoryImageDto) => void;
+      onDone?: (image: StoryImageDto) => void;
+      onCancelled?: (payload: { imageId?: string; message?: string }) => void;
+      onError?: (message: string) => void;
+      signal?: AbortSignal;
+    },
+  ) =>
+    postSse(`/stories/${storyId}/chapters/${chapterId}/turns/${turnId}/images`, body, {
+      signal: handlers.signal,
+      onEvent: (event, data) => {
+        if (event === 'phase') handlers.onPhase?.(data as ImagePhaseEvent);
+        else if (event === 'prompt') handlers.onPrompt?.(data as ImagePromptEvent);
+        else if (event === 'progress') handlers.onProgress?.(data as ImageProgressEvent);
+        else if (event === 'image') handlers.onImage?.(data as StoryImageDto);
+        else if (event === 'done') handlers.onDone?.((data as { image: StoryImageDto }).image);
+        else if (event === 'cancelled') handlers.onCancelled?.(data as { imageId?: string; message?: string });
+        else if (event === 'error') handlers.onError?.((data as { error: string }).error);
+      },
+    }),
+
+  cancelTurnImage: (storyId: string, chapterId: string, turnId: string) =>
+    request<{ cancelled: boolean; turnId: string }>(
+      `/stories/${storyId}/chapters/${chapterId}/turns/${turnId}/images/cancel`,
+      { method: 'POST' },
+    ),
+
+  deleteTurnImage: (storyId: string, chapterId: string, turnId: string, imageId: string) =>
+    request<void>(`/stories/${storyId}/chapters/${chapterId}/turns/${turnId}/images/${imageId}`, {
+      method: 'DELETE',
+    }),
 };

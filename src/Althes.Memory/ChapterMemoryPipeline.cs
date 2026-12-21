@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Althes.Domain;
 using Althes.Inference;
+using Microsoft.Extensions.Logging;
 
 namespace Althes.Memory;
 
@@ -37,11 +38,12 @@ public sealed class ChapterMemoryPipeline
     public ChapterMemoryPipeline(
         IStoryRepository repo,
         ILlmProvider llm,
-        ITokenEstimator? tokenEstimator = null)
+        ITokenEstimator? tokenEstimator = null,
+        ILogger<ChapterExtractor>? extractorLogger = null)
     {
         _repo = repo;
         _llm = llm;
-        _extractor = new ChapterExtractor(llm);
+        _extractor = new ChapterExtractor(llm, extractorLogger);
         _validator = new ChangeValidator();
         _selector = new MemorySelector(repo, tokenEstimator);
     }

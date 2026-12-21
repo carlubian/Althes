@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
-import { Image, Pencil, Plus, Search, Sparkles, Star, Trash2, Users } from 'lucide-react';
-import { api } from '../api/client';
-import type { CharacterDto, CharacterUpsertRequest } from '../api/types';
+import { Image, Pencil, Plus, Search, Sparkles, Star, Trash2, Upload, Users } from 'lucide-react';
+import { api, getImageUrl } from '../api/client';
+import type { CharacterDto, CharacterUpsertRequest, Portrait } from '../api/types';
 import { ShellContext } from '../components/AppShell';
 import { Badge, Dialog, EmptyState, getInitials, SwitchField, useToast } from '../components/ui';
 
@@ -32,7 +32,8 @@ export function CharactersPage() {
   const [editing, setEditing] = useState<CharacterDto | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
-  const [newPortraitStyle, setNewPortraitStyle] = useState('');
+  const [newPortraitStyle, setNewPortraitStyle] = useState('realistic');
+  const [uploadingPortrait, setUploadingPortrait] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -66,7 +67,7 @@ export function CharactersPage() {
   const openCreate = (asProtagonist = false) => {
     setEditing(null);
     setForm({ ...EMPTY_FORM, isProtagonist: asProtagonist });
-    setNewPortraitStyle('');
+    setNewPortraitStyle('realistic');
     setDialogOpen(true);
   };
 
@@ -83,7 +84,7 @@ export function CharactersPage() {
       tags: c.tags,
       tagsText: c.tags.join(', '),
     });
-    setNewPortraitStyle('');
+    setNewPortraitStyle('realistic');
     setDialogOpen(true);
   };
 
@@ -138,20 +139,53 @@ export function CharactersPage() {
     }
   };
 
-  const handleAddPortraitSlot = async () => {
-    if (!editing || !newPortraitStyle.trim()) return;
+  const handleUploadPortrait = async (file: File | undefined) => {
+    if (!editing || !file) return;
+    setUploadingPortrait(true);
     try {
-      const created = await api.addPortraitSlot(editing.id, {
-        visualStyle: newPortraitStyle.trim(),
+      const style = newPortraitStyle.trim() || 'realistic';
+      const created = await api.uploadPortrait(editing.id, file, {
+        visualStyle: style,
         isPrimary: editing.portraits.length === 0,
       });
-      const updatedEditing = { ...editing, portraits: [...editing.portraits, created] };
+      const updatedPortraits = created.isPrimary
+        ? [
+            ...editing.portraits.map((p) =>
+              p.visualStyle.toLowerCase() === created.visualStyle.toLowerCase()
+                ? { ...p, isPrimary: false }
+                : p,
+            ),
+            created,
+          ]
+        : [...editing.portraits, created];
+      const updatedEditing = { ...editing, portraits: updatedPortraits };
       setEditing(updatedEditing);
       setItems((prev) => prev.map((x) => (x.id === editing.id ? updatedEditing : x)));
-      setNewPortraitStyle('');
-      notify('Ranura de retrato M2 registrada.', 'success');
+      notify('Retrato subido correctamente.', 'success');
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'No se pudo añadir la ranura.', 'error');
+      notify(err instanceof Error ? err.message : 'No se pudo subir el retrato.', 'error');
+    } finally {
+      setUploadingPortrait(false);
+    }
+  };
+
+  const handleSetPrimaryPortrait = async (portrait: Portrait) => {
+    if (!editing) return;
+    try {
+      const updated = await api.setPrimaryPortrait(editing.id, portrait.id);
+      const updatedPortraits = editing.portraits.map((p) => {
+        if (p.id === updated.id) return updated;
+        if (p.visualStyle.toLowerCase() === updated.visualStyle.toLowerCase()) {
+          return { ...p, isPrimary: false };
+        }
+        return p;
+      });
+      const updatedEditing = { ...editing, portraits: updatedPortraits };
+      setEditing(updatedEditing);
+      setItems((prev) => prev.map((x) => (x.id === editing.id ? updatedEditing : x)));
+      notify('Retrato marcado como principal.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'No se pudo cambiar el retrato principal.', 'error');
     }
   };
 
@@ -162,9 +196,15 @@ export function CharactersPage() {
       const updatedEditing = { ...editing, portraits: editing.portraits.filter((p) => p.id !== portraitId) };
       setEditing(updatedEditing);
       setItems((prev) => prev.map((x) => (x.id === editing.id ? updatedEditing : x)));
+      notify('Retrato eliminado.', 'info');
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'No se pudo eliminar la ranura.', 'error');
+      notify(err instanceof Error ? err.message : 'No se pudo eliminar el retrato.', 'error');
     }
+  };
+
+  const getPrimaryPortraitUrl = (c: CharacterDto): string | null => {
+    const primary = c.portraits.find((p) => p.isPrimary) ?? c.portraits[0];
+    return primary ? getImageUrl(primary.filePath) : null;
   };
 
   return (
@@ -235,9 +275,18 @@ export function CharactersPage() {
             >
               <div className="al-card__header">
                 <div className="al-row" style={{ flexWrap: 'nowrap' }}>
-                  <span className={`al-avatar ${c.isProtagonist ? 'al-avatar--gold' : ''}`}>
-                    {getInitials(c.name)}
-                  </span>
+                  {(() => {
+                    const thumbUrl = getPrimaryPortraitUrl(c);
+                    return thumbUrl ? (
+                      <span className={`al-avatar al-avatar--img ${c.isProtagonist ? 'al-avatar--gold' : ''}`}>
+                        <img src={thumbUrl} alt={c.name} />
+                      </span>
+                    ) : (
+                      <span className={`al-avatar ${c.isProtagonist ? 'al-avatar--gold' : ''}`}>
+                        {getInitials(c.name)}
+                      </span>
+                    );
+                  })()}
                   <div>
                     <h3 className="al-card__title">{c.name}</h3>
                     <div className="al-row" style={{ gap: 6, marginTop: 4 }}>
@@ -406,14 +455,14 @@ export function CharactersPage() {
         <div className="al-stack" style={{ gap: 10 }}>
           <div className="al-row" style={{ justifyContent: 'space-between' }}>
             <div>
-              <div className="al-field__label">Ranuras de retrato (Milestone 2)</div>
+              <div className="al-field__label">Retratos de referencia (Milestone 2)</div>
               <div className="al-field__hint">
-                Un personaje puede tener un retrato por cada estilo visual. La generación con ComfyUI se activará en M2.
+                Sube un retrato limpio de rostro y hombros (sin bordes ni interfaz de pantalla). Formatos PNG, JPEG o WebP (máx. 15 MB).
               </div>
             </div>
-            <Badge tone="gold">
+            <Badge tone="aqua">
               <Sparkles size={11} />
-              Preparado para M2
+              ComfyUI M2
             </Badge>
           </div>
 
@@ -422,52 +471,81 @@ export function CharactersPage() {
               {editing.portraits.length === 0 ? (
                 <div className="al-portrait-slot">
                   <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
-                    Sin ranuras de retrato registradas todavía.
+                    Sin retratos subidos todavía.
                   </span>
                 </div>
               ) : (
-                editing.portraits.map((p) => (
-                  <div key={p.id} className="al-portrait-slot">
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>
-                        {p.visualStyle} {p.isPrimary && <Badge tone="aqua">Principal</Badge>}
+                <div className="al-portrait-grid">
+                  {editing.portraits.map((p) => {
+                    const url = getImageUrl(p.filePath);
+                    return (
+                      <div key={p.id} className={`al-portrait-card ${p.isPrimary ? 'is-primary' : ''}`}>
+                        <div className="al-portrait-card__thumb">
+                          {url ? <img src={url} alt={`${editing.name} (${p.visualStyle})`} /> : null}
+                        </div>
+                        <div className="al-portrait-card__meta">
+                          <div className="al-row" style={{ gap: 6, justifyContent: 'space-between' }}>
+                            <span style={{ fontWeight: 600, fontSize: 'var(--text-xs)' }}>{p.visualStyle}</span>
+                            {p.isPrimary && <Badge tone="aqua">Principal</Badge>}
+                          </div>
+                        </div>
+                        <div className="al-portrait-card__actions">
+                          {!p.isPrimary ? (
+                            <button
+                              type="button"
+                              className="al-btn al-btn--ghost al-btn--sm"
+                              onClick={() => handleSetPrimaryPortrait(p)}
+                              style={{ padding: '4px 8px', fontSize: 'var(--text-xs)' }}
+                            >
+                              <Star size={12} />
+                              Principal
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+                          <button
+                            type="button"
+                            className="al-icon-btn al-icon-btn--danger"
+                            onClick={() => handleRemovePortraitSlot(p.id)}
+                            title="Eliminar retrato"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </div>
-                      <div className="al-field__hint">{p.filePath}</div>
-                    </div>
-                    <button
-                      type="button"
-                      className="al-icon-btn al-icon-btn--danger"
-                      onClick={() => handleRemovePortraitSlot(p.id)}
-                      title="Eliminar ranura"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
-                ))
+                    );
+                  })}
+                </div>
               )}
 
               <div className="al-row">
                 <input
                   className="al-input"
                   style={{ flex: 1 }}
-                  placeholder="Añadir ranura de estilo visual (ej. Acuarela mediterránea)"
+                  placeholder="Estilo visual (ej. realistic)"
                   value={newPortraitStyle}
                   onChange={(e) => setNewPortraitStyle(e.target.value)}
                 />
-                <button
-                  type="button"
-                  className="al-btn al-btn--outline al-btn--sm"
-                  onClick={handleAddPortraitSlot}
-                  disabled={!newPortraitStyle.trim()}
-                >
-                  Añadir ranura
-                </button>
+                <label className={`al-btn al-btn--outline al-btn--sm al-upload-label ${uploadingPortrait ? 'is-disabled' : ''}`}>
+                  <Upload size={14} />
+                  {uploadingPortrait ? 'Subiendo...' : 'Subir retrato'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={uploadingPortrait}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      void handleUploadPortrait(file);
+                    }}
+                  />
+                </label>
               </div>
             </>
           ) : (
             <div className="al-portrait-slot">
               <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
-                Guarda el personaje para registrar ranuras de retrato por estilo visual.
+                Guarda el personaje primero para subir sus retratos de referencia.
               </span>
             </div>
           )}

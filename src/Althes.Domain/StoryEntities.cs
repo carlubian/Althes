@@ -46,6 +46,8 @@ public sealed record StoryLocation
     public string Description { get; init; } = string.Empty;
     public string Atmosphere { get; init; } = string.Empty;
     public string NotableElements { get; init; } = string.Empty;
+    /// <summary>Relative path under &lt;data-root&gt;/images/ for the story-isolated location reference photo.</summary>
+    public string? ReferenceImagePath { get; init; }
     public bool Discovered { get; init; }
     public bool EditedByUser { get; init; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;

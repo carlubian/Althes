@@ -97,7 +97,7 @@ public static class StoryEndpoints
         });
 
         // Create story with isolated copies of protagonist, NPCs, locations, and initial goals
-        api.MapPost("/stories", async (StoryCreateRequest req, IStoryRepository repo, CancellationToken ct) =>
+        api.MapPost("/stories", async (StoryCreateRequest req, IStoryRepository repo, ILocalImageStorage imageStorage, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(req.Title))
                 return Results.BadRequest(new { error = "El título de la historia es obligatorio." });
@@ -196,15 +196,21 @@ public static class StoryEndpoints
             foreach (var loc in libLocations)
             {
                 bool startsDiscovered = discoveredSet.Contains(loc.Id);
+                var slocId = $"sloc-{Guid.NewGuid():N}"[..17];
+                var copiedImagePath = await imageStorage.CopyAsync(
+                    loc.ReferenceImagePath,
+                    ext => ImagePathConvention.GetStoryLocationImageRelativePath(story.Id, slocId, Guid.NewGuid().ToString("N")[..8], ext),
+                    ct);
                 await repo.SaveStoryLocationAsync(new StoryLocation
                 {
-                    Id = $"sloc-{Guid.NewGuid():N}"[..17],
+                    Id = slocId,
                     StoryId = story.Id,
                     SourceLocationId = loc.Id,
                     Name = loc.Name,
                     Description = loc.Description,
                     Atmosphere = loc.Atmosphere,
                     NotableElements = loc.NotableElements,
+                    ReferenceImagePath = copiedImagePath,
                     Discovered = startsDiscovered,
                     EditedByUser = startsDiscovered,
                     CreatedAt = now,
@@ -256,17 +262,20 @@ public static class StoryEndpoints
             return Results.Ok(updated);
         });
 
-        api.MapDelete("/stories/{id}", async (string id, IStoryRepository repo, PlaySessionManager sessionManager, CancellationToken ct) =>
+        api.MapDelete("/stories/{id}", async (string id, IStoryRepository repo, ILocalImageStorage imageStorage, PlaySessionManager sessionManager, CancellationToken ct) =>
         {
             sessionManager.InvalidateStory(id);
             var deleted = await repo.DeleteStoryAsync(id, ct);
-            return deleted ? Results.NoContent() : Results.NotFound(new { error = "Historia no encontrada." });
+            if (!deleted) return Results.NotFound(new { error = "Historia no encontrada." });
+            imageStorage.DeleteStoryDirectory(id);
+            return Results.NoContent();
         });
 
         // Reset story in-place back to Chapter 1 without keeping facts, events, chapters, or play-invented entities
         api.MapPost("/stories/{id}/reset", async (
             string id,
             IStoryRepository repo,
+            ILocalImageStorage imageStorage,
             PlaySessionManager sessionManager,
             IInferenceCoordinator coordinator,
             CancellationToken ct) =>
@@ -281,7 +290,18 @@ public static class StoryEndpoints
             {
                 coordinator.CancelBackgroundWork();
                 sessionManager.InvalidateStory(id);
+
+                var playInventedLocationImages = (await repo.ListStoryLocationsAsync(id, ct))
+                    .Where(l => l.SourceLocationId is null && !l.EditedByUser && !string.IsNullOrWhiteSpace(l.ReferenceImagePath))
+                    .Select(l => l.ReferenceImagePath!)
+                    .ToList();
+
                 await repo.ResetStoryAsync(id, ct);
+
+                imageStorage.DeleteStoryChaptersDirectory(id);
+                foreach (var imgPath in playInventedLocationImages)
+                    imageStorage.DeleteFile(imgPath);
+
                 var updated = await repo.GetStoryAsync(id, ct) ?? story;
                 return Results.Ok(updated);
             }
@@ -296,6 +316,7 @@ public static class StoryEndpoints
             string id,
             StoryDuplicateRequest? req,
             IStoryRepository repo,
+            ILocalImageStorage imageStorage,
             CancellationToken ct) =>
         {
             var source = await repo.GetStoryAsync(id, ct);
@@ -369,15 +390,22 @@ public static class StoryEndpoints
                     ? discoveredOverride.Contains(loc.Id)
                     : (loc.EditedByUser && loc.Discovered);
 
+                var newSlocId = $"sloc-{Guid.NewGuid():N}"[..17];
+                var copiedImagePath = await imageStorage.CopyAsync(
+                    loc.ReferenceImagePath,
+                    ext => ImagePathConvention.GetStoryLocationImageRelativePath(clone.Id, newSlocId, Guid.NewGuid().ToString("N")[..8], ext),
+                    ct);
+
                 await repo.SaveStoryLocationAsync(new StoryLocation
                 {
-                    Id = $"sloc-{Guid.NewGuid():N}"[..17],
+                    Id = newSlocId,
                     StoryId = clone.Id,
                     SourceLocationId = loc.SourceLocationId,
                     Name = loc.Name,
                     Description = loc.Description,
                     Atmosphere = loc.Atmosphere,
                     NotableElements = loc.NotableElements,
+                    ReferenceImagePath = copiedImagePath,
                     Discovered = startsDiscovered,
                     EditedByUser = loc.EditedByUser || startsDiscovered,
                     CreatedAt = now,
