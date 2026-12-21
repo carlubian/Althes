@@ -17,6 +17,7 @@ namespace Althes.Api.Tests;
 public sealed class PlayApiFactory : WebApplicationFactory<Program>
 {
     public string TempDbPath { get; } = Path.Combine(Path.GetTempPath(), $"althes-play-test-{Guid.NewGuid():N}.db");
+    public string TempImagesRoot { get; } = Path.Combine(Path.GetTempPath(), $"althes-play-images-{Guid.NewGuid():N}");
     public string? TargetUserEditedFactId { get; set; }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -26,6 +27,7 @@ public sealed class PlayApiFactory : WebApplicationFactory<Program>
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Althes:DatabasePath"] = TempDbPath,
+                ["Althes:ImagesRootPath"] = TempImagesRoot,
                 ["Althes:DefaultModel"] = "stub-play-model"
             });
         });
@@ -48,6 +50,7 @@ public sealed class PlayApiFactory : WebApplicationFactory<Program>
             try { if (File.Exists(TempDbPath)) File.Delete(TempDbPath); } catch { }
             try { if (File.Exists(TempDbPath + "-wal")) File.Delete(TempDbPath + "-wal"); } catch { }
             try { if (File.Exists(TempDbPath + "-shm")) File.Delete(TempDbPath + "-shm"); } catch { }
+            try { if (Directory.Exists(TempImagesRoot)) Directory.Delete(TempImagesRoot, recursive: true); } catch { }
         }
     }
 

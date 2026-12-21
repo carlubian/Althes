@@ -8,6 +8,7 @@ public interface IStoryRepository
     Task<IReadOnlyList<Character>> ListCharactersAsync(CancellationToken ct = default);
     Task<bool> DeleteCharacterAsync(string id, CancellationToken ct = default);
     Task SavePortraitAsync(Portrait portrait, CancellationToken ct = default);
+    Task<Portrait?> GetPortraitAsync(string id, CancellationToken ct = default);
     Task<IReadOnlyList<Portrait>> ListPortraitsAsync(string characterId, CancellationToken ct = default);
     Task<bool> DeletePortraitAsync(string id, CancellationToken ct = default);
     Task SaveLocationAsync(Location location, CancellationToken ct = default);
@@ -62,7 +63,11 @@ public interface IStoryRepository
     Task<IReadOnlyList<ProposedChange>> ListProposedChangesAsync(string chapterId, CancellationToken ct = default);
 
     Task SaveImageAsync(StoryImage image, CancellationToken ct = default);
+    Task<StoryImage?> GetImageAsync(string id, CancellationToken ct = default);
     Task<IReadOnlyList<StoryImage>> ListImagesAsync(string storyId, CancellationToken ct = default);
+    Task<IReadOnlyList<StoryImage>> ListImagesByTurnAsync(string turnId, CancellationToken ct = default);
+    Task<IReadOnlyList<StoryImage>> ListImagesByChapterAsync(string chapterId, CancellationToken ct = default);
+    Task<bool> DeleteImageAsync(string id, CancellationToken ct = default);
 
     // Atomic chapter lifecycle
     Task ApplyChapterChangesAsync(

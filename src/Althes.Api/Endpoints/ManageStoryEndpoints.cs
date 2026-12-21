@@ -203,7 +203,7 @@ public static class ManageStoryEndpoints
         // Story Locations management
         // ==========================================
 
-        api.MapPost("/stories/{id}/locations", async (string id, StoryLocationCreateRequest req, IStoryRepository repo, CancellationToken ct) =>
+        api.MapPost("/stories/{id}/locations", async (string id, StoryLocationCreateRequest req, IStoryRepository repo, ILocalImageStorage imageStorage, CancellationToken ct) =>
         {
             var story = await repo.GetStoryAsync(id, ct);
             if (story is null) return Results.NotFound(new { error = "Historia no encontrada." });
@@ -217,15 +217,22 @@ public static class ManageStoryEndpoints
                 if (libLoc is null)
                     return Results.BadRequest(new { error = "La localización de biblioteca no existe." });
 
+                var slocId = $"sloc-{Guid.NewGuid():N}"[..17];
+                var copiedImagePath = await imageStorage.CopyAsync(
+                    libLoc.ReferenceImagePath,
+                    ext => ImagePathConvention.GetStoryLocationImageRelativePath(id, slocId, Guid.NewGuid().ToString("N")[..8], ext),
+                    ct);
+
                 storyLoc = new StoryLocation
                 {
-                    Id = $"sloc-{Guid.NewGuid():N}"[..17],
+                    Id = slocId,
                     StoryId = id,
                     SourceLocationId = libLoc.Id,
                     Name = libLoc.Name,
                     Description = libLoc.Description,
                     Atmosphere = libLoc.Atmosphere,
                     NotableElements = libLoc.NotableElements,
+                    ReferenceImagePath = copiedImagePath,
                     Discovered = req.Discovered,
                     EditedByUser = true,
                     CreatedAt = now,
@@ -280,30 +287,37 @@ public static class ManageStoryEndpoints
             return Results.Ok(updated);
         });
 
-        api.MapDelete("/stories/{id}/locations/{locId}", async (string id, string locId, IStoryRepository repo, CancellationToken ct) =>
+        api.MapDelete("/stories/{id}/locations/{locId}", async (string id, string locId, IStoryRepository repo, ILocalImageStorage imageStorage, CancellationToken ct) =>
         {
             var existing = await repo.GetStoryLocationAsync(locId, ct);
             if (existing is null || existing.StoryId != id)
                 return Results.NotFound(new { error = "Localización de historia no encontrada." });
 
             await repo.DeleteStoryLocationAsync(locId, ct);
+            imageStorage.DeleteFile(existing.ReferenceImagePath);
             return Results.NoContent();
         });
 
-        api.MapPost("/stories/{id}/locations/{locId}/promote-to-library", async (string id, string locId, IStoryRepository repo, CancellationToken ct) =>
+        api.MapPost("/stories/{id}/locations/{locId}/promote-to-library", async (string id, string locId, IStoryRepository repo, ILocalImageStorage imageStorage, CancellationToken ct) =>
         {
             var storyLoc = await repo.GetStoryLocationAsync(locId, ct);
             if (storyLoc is null || storyLoc.StoryId != id)
                 return Results.NotFound(new { error = "Localización de historia no encontrada." });
 
             var now = DateTimeOffset.UtcNow;
+            var libLocId = $"loc-{Guid.NewGuid():N}"[..16];
+            var copiedImagePath = await imageStorage.CopyAsync(
+                storyLoc.ReferenceImagePath,
+                ext => ImagePathConvention.GetLocationImageRelativePath(libLocId, Guid.NewGuid().ToString("N")[..8], ext),
+                ct);
             var libLoc = new Location
             {
-                Id = $"loc-{Guid.NewGuid():N}"[..16],
+                Id = libLocId,
                 Name = storyLoc.Name,
                 Description = storyLoc.Description,
                 Atmosphere = storyLoc.Atmosphere,
                 NotableElements = storyLoc.NotableElements,
+                ReferenceImagePath = copiedImagePath,
                 Tags = [],
                 CreatedAt = now,
                 UpdatedAt = now

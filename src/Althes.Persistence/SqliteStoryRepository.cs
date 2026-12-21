@@ -98,44 +98,61 @@ public sealed class SqliteStoryRepository : IStoryRepository
     public async Task SavePortraitAsync(Portrait p, CancellationToken ct = default)
     {
         await using var conn = await OpenConnectionAsync(ct);
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+
+        if (p.IsPrimary)
+        {
+            await using var clearPrimary = conn.CreateCommand();
+            clearPrimary.Transaction = tx;
+            clearPrimary.CommandText = "UPDATE portraits SET is_primary = 0 WHERE character_id = $cid AND visual_style = $style AND id != $id;";
+            clearPrimary.Parameters.AddWithValue("$cid", p.CharacterId);
+            clearPrimary.Parameters.AddWithValue("$style", p.VisualStyle);
+            clearPrimary.Parameters.AddWithValue("$id", p.Id);
+            await clearPrimary.ExecuteNonQueryAsync(ct);
+        }
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO portraits (id, character_id, visual_style, file_path, is_primary, created_at)
+                VALUES ($id, $cid, $style, $path, $prim, $created)
+                ON CONFLICT(id) DO UPDATE SET
+                    visual_style = excluded.visual_style,
+                    file_path = excluded.file_path,
+                    is_primary = excluded.is_primary;
+                """;
+            cmd.Parameters.AddWithValue("$id", p.Id);
+            cmd.Parameters.AddWithValue("$cid", p.CharacterId);
+            cmd.Parameters.AddWithValue("$style", p.VisualStyle);
+            cmd.Parameters.AddWithValue("$path", p.FilePath);
+            cmd.Parameters.AddWithValue("$prim", p.IsPrimary ? 1 : 0);
+            cmd.Parameters.AddWithValue("$created", p.CreatedAt.ToString("O"));
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+    }
+
+    public async Task<Portrait?> GetPortraitAsync(string id, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO portraits (id, character_id, visual_style, file_path, is_primary, created_at)
-            VALUES ($id, $cid, $style, $path, $prim, $created)
-            ON CONFLICT(id) DO UPDATE SET
-                visual_style = excluded.visual_style,
-                file_path = excluded.file_path,
-                is_primary = excluded.is_primary;
-            """;
-        cmd.Parameters.AddWithValue("$id", p.Id);
-        cmd.Parameters.AddWithValue("$cid", p.CharacterId);
-        cmd.Parameters.AddWithValue("$style", p.VisualStyle);
-        cmd.Parameters.AddWithValue("$path", p.FilePath);
-        cmd.Parameters.AddWithValue("$prim", p.IsPrimary ? 1 : 0);
-        cmd.Parameters.AddWithValue("$created", p.CreatedAt.ToString("O"));
-        await cmd.ExecuteNonQueryAsync(ct);
+        cmd.CommandText = "SELECT id, character_id, visual_style, file_path, is_primary, created_at FROM portraits WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        return await r.ReadAsync(ct) ? ReadPortrait(r) : null;
     }
 
     public async Task<IReadOnlyList<Portrait>> ListPortraitsAsync(string characterId, CancellationToken ct = default)
     {
         await using var conn = await OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, character_id, visual_style, file_path, is_primary, created_at FROM portraits WHERE character_id = $cid ORDER BY is_primary DESC, visual_style;";
+        cmd.CommandText = "SELECT id, character_id, visual_style, file_path, is_primary, created_at FROM portraits WHERE character_id = $cid ORDER BY is_primary DESC, visual_style, created_at;";
         cmd.Parameters.AddWithValue("$cid", characterId);
         var list = new List<Portrait>();
         await using var r = await cmd.ExecuteReaderAsync(ct);
-        while (await r.ReadAsync(ct))
-        {
-            list.Add(new Portrait
-            {
-                Id = r.GetString(0),
-                CharacterId = r.GetString(1),
-                VisualStyle = r.GetString(2),
-                FilePath = r.GetString(3),
-                IsPrimary = r.GetInt32(4) != 0,
-                CreatedAt = DateTimeOffset.Parse(r.GetString(5))
-            });
-        }
+        while (await r.ReadAsync(ct)) list.Add(ReadPortrait(r));
         return list;
     }
 
@@ -153,14 +170,15 @@ public sealed class SqliteStoryRepository : IStoryRepository
         await using var conn = await OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO locations (id, name, description, atmosphere, notable_elements, tags_json, created_at, updated_at)
-            VALUES ($id, $name, $desc, $atm, $not, $tags, $created, $updated)
+            INSERT INTO locations (id, name, description, atmosphere, notable_elements, tags_json, reference_image_path, created_at, updated_at)
+            VALUES ($id, $name, $desc, $atm, $not, $tags, $refImg, $created, $updated)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 description = excluded.description,
                 atmosphere = excluded.atmosphere,
                 notable_elements = excluded.notable_elements,
                 tags_json = excluded.tags_json,
+                reference_image_path = excluded.reference_image_path,
                 updated_at = excluded.updated_at;
             """;
         cmd.Parameters.AddWithValue("$id", loc.Id);
@@ -169,6 +187,7 @@ public sealed class SqliteStoryRepository : IStoryRepository
         cmd.Parameters.AddWithValue("$atm", loc.Atmosphere);
         cmd.Parameters.AddWithValue("$not", loc.NotableElements);
         cmd.Parameters.AddWithValue("$tags", JsonSerializer.Serialize(loc.Tags, JsonOpts));
+        cmd.Parameters.AddWithValue("$refImg", (object?)loc.ReferenceImagePath ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$created", loc.CreatedAt.ToString("O"));
         cmd.Parameters.AddWithValue("$updated", loc.UpdatedAt.ToString("O"));
         await cmd.ExecuteNonQueryAsync(ct);
@@ -178,7 +197,7 @@ public sealed class SqliteStoryRepository : IStoryRepository
     {
         await using var conn = await OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, name, description, atmosphere, notable_elements, tags_json, created_at, updated_at FROM locations WHERE id = $id;";
+        cmd.CommandText = "SELECT id, name, description, atmosphere, notable_elements, tags_json, reference_image_path, created_at, updated_at FROM locations WHERE id = $id;";
         cmd.Parameters.AddWithValue("$id", id);
         await using var r = await cmd.ExecuteReaderAsync(ct);
         return await r.ReadAsync(ct) ? ReadLocation(r) : null;
@@ -188,7 +207,7 @@ public sealed class SqliteStoryRepository : IStoryRepository
     {
         await using var conn = await OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, name, description, atmosphere, notable_elements, tags_json, created_at, updated_at FROM locations ORDER BY name;";
+        cmd.CommandText = "SELECT id, name, description, atmosphere, notable_elements, tags_json, reference_image_path, created_at, updated_at FROM locations ORDER BY name;";
         var list = new List<Location>();
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct)) list.Add(ReadLocation(r));
@@ -337,13 +356,14 @@ public sealed class SqliteStoryRepository : IStoryRepository
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-            INSERT INTO story_locations (id, story_id, source_location_id, name, description, atmosphere, notable_elements, discovered, edited_by_user, created_at, updated_at)
-            VALUES ($id, $sid, $src, $name, $desc, $atm, $not, $disc, $edited, $created, $updated)
+            INSERT INTO story_locations (id, story_id, source_location_id, name, description, atmosphere, notable_elements, reference_image_path, discovered, edited_by_user, created_at, updated_at)
+            VALUES ($id, $sid, $src, $name, $desc, $atm, $not, $refImg, $disc, $edited, $created, $updated)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 description = excluded.description,
                 atmosphere = excluded.atmosphere,
                 notable_elements = excluded.notable_elements,
+                reference_image_path = excluded.reference_image_path,
                 discovered = excluded.discovered,
                 edited_by_user = excluded.edited_by_user,
                 updated_at = excluded.updated_at;
@@ -355,6 +375,7 @@ public sealed class SqliteStoryRepository : IStoryRepository
         cmd.Parameters.AddWithValue("$desc", loc.Description);
         cmd.Parameters.AddWithValue("$atm", loc.Atmosphere);
         cmd.Parameters.AddWithValue("$not", loc.NotableElements);
+        cmd.Parameters.AddWithValue("$refImg", (object?)loc.ReferenceImagePath ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$disc", loc.Discovered ? 1 : 0);
         cmd.Parameters.AddWithValue("$edited", loc.EditedByUser ? 1 : 0);
         cmd.Parameters.AddWithValue("$created", loc.CreatedAt.ToString("O"));
@@ -366,7 +387,7 @@ public sealed class SqliteStoryRepository : IStoryRepository
     {
         await using var conn = await OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, story_id, source_location_id, name, description, atmosphere, notable_elements, discovered, edited_by_user, created_at, updated_at FROM story_locations WHERE id = $id;";
+        cmd.CommandText = "SELECT id, story_id, source_location_id, name, description, atmosphere, notable_elements, reference_image_path, discovered, edited_by_user, created_at, updated_at FROM story_locations WHERE id = $id;";
         cmd.Parameters.AddWithValue("$id", id);
         await using var r = await cmd.ExecuteReaderAsync(ct);
         return await r.ReadAsync(ct) ? ReadStoryLocation(r) : null;
@@ -376,7 +397,7 @@ public sealed class SqliteStoryRepository : IStoryRepository
     {
         await using var conn = await OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, story_id, source_location_id, name, description, atmosphere, notable_elements, discovered, edited_by_user, created_at, updated_at FROM story_locations WHERE story_id = $sid ORDER BY name;";
+        cmd.CommandText = "SELECT id, story_id, source_location_id, name, description, atmosphere, notable_elements, reference_image_path, discovered, edited_by_user, created_at, updated_at FROM story_locations WHERE story_id = $sid ORDER BY name;";
         cmd.Parameters.AddWithValue("$sid", storyId);
         var list = new List<StoryLocation>();
         await using var r = await cmd.ExecuteReaderAsync(ct);
@@ -972,15 +993,31 @@ public sealed class SqliteStoryRepository : IStoryRepository
         return list;
     }
 
+    private const string SelectImageColumns =
+        "id, story_id, turn_id, file_path, visual_style, prompt, model, cast_member_ids_json, story_location_id, seed, workflow_name, reference_images_json, width, height, use_nsfw_lora, duration_ms, error_message, status, created_at";
+
     public async Task SaveImageAsync(StoryImage img, CancellationToken ct = default)
     {
         await using var conn = await OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO images (id, story_id, turn_id, file_path, visual_style, prompt, model, cast_member_ids_json, status, created_at)
-            VALUES ($id, $sid, $tid, $path, $style, $prompt, $model, $cids, $status, $created)
+            INSERT INTO images (id, story_id, turn_id, file_path, visual_style, prompt, model, cast_member_ids_json, story_location_id, seed, workflow_name, reference_images_json, width, height, use_nsfw_lora, duration_ms, error_message, status, created_at)
+            VALUES ($id, $sid, $tid, $path, $style, $prompt, $model, $cids, $slocId, $seed, $wf, $refs, $w, $h, $nsfw, $dur, $err, $status, $created)
             ON CONFLICT(id) DO UPDATE SET
                 file_path = excluded.file_path,
+                visual_style = excluded.visual_style,
+                prompt = excluded.prompt,
+                model = excluded.model,
+                cast_member_ids_json = excluded.cast_member_ids_json,
+                story_location_id = excluded.story_location_id,
+                seed = excluded.seed,
+                workflow_name = excluded.workflow_name,
+                reference_images_json = excluded.reference_images_json,
+                width = excluded.width,
+                height = excluded.height,
+                use_nsfw_lora = excluded.use_nsfw_lora,
+                duration_ms = excluded.duration_ms,
+                error_message = excluded.error_message,
                 status = excluded.status;
             """;
         cmd.Parameters.AddWithValue("$id", img.Id);
@@ -991,36 +1028,79 @@ public sealed class SqliteStoryRepository : IStoryRepository
         cmd.Parameters.AddWithValue("$prompt", img.Prompt);
         cmd.Parameters.AddWithValue("$model", img.Model);
         cmd.Parameters.AddWithValue("$cids", JsonSerializer.Serialize(img.CastMemberIds, JsonOpts));
+        cmd.Parameters.AddWithValue("$slocId", (object?)img.StoryLocationId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$seed", (object?)img.Seed ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$wf", img.WorkflowName);
+        cmd.Parameters.AddWithValue("$refs", JsonSerializer.Serialize(img.ReferenceImages, JsonOpts));
+        cmd.Parameters.AddWithValue("$w", (object?)img.Width ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$h", (object?)img.Height ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$nsfw", img.UseNsfwLora ? 1 : 0);
+        cmd.Parameters.AddWithValue("$dur", (object?)img.DurationMs ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$err", (object?)img.ErrorMessage ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$status", img.Status.ToString());
         cmd.Parameters.AddWithValue("$created", img.CreatedAt.ToString("O"));
         await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<StoryImage?> GetImageAsync(string id, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT {SelectImageColumns} FROM images WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        return await r.ReadAsync(ct) ? ReadStoryImage(r) : null;
     }
 
     public async Task<IReadOnlyList<StoryImage>> ListImagesAsync(string storyId, CancellationToken ct = default)
     {
         await using var conn = await OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT id, story_id, turn_id, file_path, visual_style, prompt, model, cast_member_ids_json, status, created_at FROM images WHERE story_id = $sid ORDER BY created_at;";
+        cmd.CommandText = $"SELECT {SelectImageColumns} FROM images WHERE story_id = $sid ORDER BY created_at;";
         cmd.Parameters.AddWithValue("$sid", storyId);
         var list = new List<StoryImage>();
         await using var r = await cmd.ExecuteReaderAsync(ct);
-        while (await r.ReadAsync(ct))
-        {
-            list.Add(new StoryImage
-            {
-                Id = r.GetString(0),
-                StoryId = r.GetString(1),
-                TurnId = r.GetString(2),
-                FilePath = r.GetString(3),
-                VisualStyle = r.GetString(4),
-                Prompt = r.GetString(5),
-                Model = r.GetString(6),
-                CastMemberIds = JsonSerializer.Deserialize<List<string>>(r.GetString(7), JsonOpts) ?? [],
-                Status = Enum.Parse<ImageStatus>(r.GetString(8)),
-                CreatedAt = DateTimeOffset.Parse(r.GetString(9))
-            });
-        }
+        while (await r.ReadAsync(ct)) list.Add(ReadStoryImage(r));
         return list;
+    }
+
+    public async Task<IReadOnlyList<StoryImage>> ListImagesByTurnAsync(string turnId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT {SelectImageColumns} FROM images WHERE turn_id = $tid ORDER BY created_at;";
+        cmd.Parameters.AddWithValue("$tid", turnId);
+        var list = new List<StoryImage>();
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct)) list.Add(ReadStoryImage(r));
+        return list;
+    }
+
+    public async Task<IReadOnlyList<StoryImage>> ListImagesByChapterAsync(string chapterId, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT i.id, i.story_id, i.turn_id, i.file_path, i.visual_style, i.prompt, i.model, i.cast_member_ids_json, i.story_location_id, i.seed, i.workflow_name, i.reference_images_json, i.width, i.height, i.use_nsfw_lora, i.duration_ms, i.error_message, i.status, i.created_at
+            FROM images i
+            JOIN turns t ON t.id = i.turn_id
+            WHERE t.chapter_id = $cid
+            ORDER BY t.turn_number, i.created_at;
+            """;
+        cmd.Parameters.AddWithValue("$cid", chapterId);
+        var list = new List<StoryImage>();
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct)) list.Add(ReadStoryImage(r));
+        return list;
+    }
+
+    public async Task<bool> DeleteImageAsync(string id, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM images WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        return await cmd.ExecuteNonQueryAsync(ct) > 0;
     }
 
     // ==========================================
@@ -1780,6 +1860,16 @@ public sealed class SqliteStoryRepository : IStoryRepository
         UpdatedAt = DateTimeOffset.Parse(r.GetString(10))
     };
 
+    private static Portrait ReadPortrait(SqliteDataReader r) => new()
+    {
+        Id = r.GetString(0),
+        CharacterId = r.GetString(1),
+        VisualStyle = r.GetString(2),
+        FilePath = r.GetString(3),
+        IsPrimary = r.GetInt32(4) != 0,
+        CreatedAt = DateTimeOffset.Parse(r.GetString(5))
+    };
+
     private static Location ReadLocation(SqliteDataReader r) => new()
     {
         Id = r.GetString(0),
@@ -1788,8 +1878,9 @@ public sealed class SqliteStoryRepository : IStoryRepository
         Atmosphere = r.GetString(3),
         NotableElements = r.GetString(4),
         Tags = JsonSerializer.Deserialize<List<string>>(r.GetString(5), JsonOpts) ?? [],
-        CreatedAt = DateTimeOffset.Parse(r.GetString(6)),
-        UpdatedAt = DateTimeOffset.Parse(r.GetString(7))
+        ReferenceImagePath = r.IsDBNull(6) ? null : r.GetString(6),
+        CreatedAt = DateTimeOffset.Parse(r.GetString(7)),
+        UpdatedAt = DateTimeOffset.Parse(r.GetString(8))
     };
 
     private static Story ReadStory(SqliteDataReader r) => new()
@@ -1836,10 +1927,34 @@ public sealed class SqliteStoryRepository : IStoryRepository
         Description = r.GetString(4),
         Atmosphere = r.GetString(5),
         NotableElements = r.GetString(6),
-        Discovered = r.GetInt32(7) != 0,
-        EditedByUser = r.GetInt32(8) != 0,
-        CreatedAt = DateTimeOffset.Parse(r.GetString(9)),
-        UpdatedAt = DateTimeOffset.Parse(r.GetString(10))
+        ReferenceImagePath = r.IsDBNull(7) ? null : r.GetString(7),
+        Discovered = r.GetInt32(8) != 0,
+        EditedByUser = r.GetInt32(9) != 0,
+        CreatedAt = DateTimeOffset.Parse(r.GetString(10)),
+        UpdatedAt = DateTimeOffset.Parse(r.GetString(11))
+    };
+
+    private static StoryImage ReadStoryImage(SqliteDataReader r) => new()
+    {
+        Id = r.GetString(0),
+        StoryId = r.GetString(1),
+        TurnId = r.GetString(2),
+        FilePath = r.GetString(3),
+        VisualStyle = r.GetString(4),
+        Prompt = r.GetString(5),
+        Model = r.GetString(6),
+        CastMemberIds = JsonSerializer.Deserialize<List<string>>(r.GetString(7), JsonOpts) ?? [],
+        StoryLocationId = r.IsDBNull(8) ? null : r.GetString(8),
+        Seed = r.IsDBNull(9) ? null : r.GetInt64(9),
+        WorkflowName = r.GetString(10),
+        ReferenceImages = JsonSerializer.Deserialize<List<string>>(r.GetString(11), JsonOpts) ?? [],
+        Width = r.IsDBNull(12) ? null : r.GetInt32(12),
+        Height = r.IsDBNull(13) ? null : r.GetInt32(13),
+        UseNsfwLora = r.GetInt32(14) != 0,
+        DurationMs = r.IsDBNull(15) ? null : r.GetInt64(15),
+        ErrorMessage = r.IsDBNull(16) ? null : r.GetString(16),
+        Status = Enum.Parse<ImageStatus>(r.GetString(17)),
+        CreatedAt = DateTimeOffset.Parse(r.GetString(18))
     };
 
     private static Goal ReadGoal(SqliteDataReader r) => new()

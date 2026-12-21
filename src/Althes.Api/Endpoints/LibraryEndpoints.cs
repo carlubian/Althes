@@ -109,10 +109,12 @@ public static class LibraryEndpoints
             return Results.Ok(ToDto(updated, portraits));
         });
 
-        api.MapDelete("/characters/{id}", async (string id, IStoryRepository repo, CancellationToken ct) =>
+        api.MapDelete("/characters/{id}", async (string id, IStoryRepository repo, ILocalImageStorage imageStorage, CancellationToken ct) =>
         {
             var deleted = await repo.DeleteCharacterAsync(id, ct);
-            return deleted ? Results.NoContent() : Results.NotFound(new { error = "Personaje no encontrado." });
+            if (!deleted) return Results.NotFound(new { error = "Personaje no encontrado." });
+            imageStorage.DeleteCharacterDirectory(id);
+            return Results.NoContent();
         });
 
         // ==========================================
@@ -151,10 +153,17 @@ public static class LibraryEndpoints
             return Results.Created($"/api/v1/characters/{id}/portraits/{portrait.Id}", portrait);
         });
 
-        api.MapDelete("/characters/{id}/portraits/{portraitId}", async (string id, string portraitId, IStoryRepository repo, CancellationToken ct) =>
+        api.MapDelete("/characters/{id}/portraits/{portraitId}", async (string id, string portraitId, IStoryRepository repo, ILocalImageStorage imageStorage, CancellationToken ct) =>
         {
+            var portrait = await repo.GetPortraitAsync(portraitId, ct);
+            if (portrait is null || !string.Equals(portrait.CharacterId, id, StringComparison.Ordinal))
+                return Results.NotFound(new { error = "Retrato no encontrado." });
+
             var deleted = await repo.DeletePortraitAsync(portraitId, ct);
-            return deleted ? Results.NoContent() : Results.NotFound(new { error = "Retrato no encontrado." });
+            if (!deleted) return Results.NotFound(new { error = "Retrato no encontrado." });
+
+            imageStorage.DeleteFile(portrait.FilePath);
+            return Results.NoContent();
         });
 
         // ==========================================
@@ -235,10 +244,12 @@ public static class LibraryEndpoints
             return Results.Ok(updated);
         });
 
-        api.MapDelete("/locations/{id}", async (string id, IStoryRepository repo, CancellationToken ct) =>
+        api.MapDelete("/locations/{id}", async (string id, IStoryRepository repo, ILocalImageStorage imageStorage, CancellationToken ct) =>
         {
             var deleted = await repo.DeleteLocationAsync(id, ct);
-            return deleted ? Results.NoContent() : Results.NotFound(new { error = "Localización no encontrada." });
+            if (!deleted) return Results.NotFound(new { error = "Localización no encontrada." });
+            imageStorage.DeleteLocationDirectory(id);
+            return Results.NoContent();
         });
 
         return api;

@@ -16,7 +16,7 @@ public sealed record Character
     public DateTimeOffset UpdatedAt { get; init; } = DateTimeOffset.UtcNow;
 }
 
-/// <summary>Inactive M2 schema hook for portrait-consistent character rendering.</summary>
+/// <summary>Portrait reference for character-consistent image generation.</summary>
 public sealed record Portrait
 {
     public required string Id { get; init; }
@@ -35,6 +35,8 @@ public sealed record Location
     public string Atmosphere { get; init; } = string.Empty;
     public string NotableElements { get; init; } = string.Empty;
     public IReadOnlyList<string> Tags { get; init; } = [];
+    /// <summary>Relative path under &lt;data-root&gt;/images/ for the manually uploaded location reference photo.</summary>
+    public string? ReferenceImagePath { get; init; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; init; } = DateTimeOffset.UtcNow;
 }

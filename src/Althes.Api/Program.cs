@@ -46,6 +46,15 @@ builder.Services.AddSingleton<SqliteDatabaseInitializer>(sp =>
 builder.Services.AddSingleton<IStoryRepository>(sp =>
     new SqliteStoryRepository(sp.GetRequiredService<string>()));
 
+builder.Services.AddSingleton<ILocalImageStorage>(sp =>
+{
+    var cfg = sp.GetRequiredService<IOptions<AlthesApiOptions>>().Value;
+    var imagesRoot = Path.IsPathRooted(cfg.ImagesRootPath)
+        ? cfg.ImagesRootPath
+        : Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, cfg.ImagesRootPath));
+    return new LocalImageStorage(imagesRoot);
+});
+
 // Inference provider + single-GPU coordinator (M2-ready)
 builder.Services.AddSingleton<ILlmProvider>(sp =>
 {
