@@ -1084,7 +1084,7 @@ public sealed class SqliteStoryRepository : IStoryRepository
             SELECT i.id, i.story_id, i.turn_id, i.file_path, i.visual_style, i.prompt, i.model, i.cast_member_ids_json, i.story_location_id, i.seed, i.workflow_name, i.reference_images_json, i.width, i.height, i.use_nsfw_lora, i.duration_ms, i.error_message, i.status, i.created_at
             FROM images i
             JOIN turns t ON t.id = i.turn_id
-            WHERE t.chapter_id = $cid
+            WHERE t.chapter_id = $cid AND t.is_discarded = 0
             ORDER BY t.turn_number, i.created_at;
             """;
         cmd.Parameters.AddWithValue("$cid", chapterId);

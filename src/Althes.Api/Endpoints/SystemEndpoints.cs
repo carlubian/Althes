@@ -13,6 +13,7 @@ public static class SystemEndpoints
         api.MapGet("/health", async (
             IStoryRepository repo,
             IInferenceCoordinator coordinator,
+            IImageGenerator imageGenerator,
             IOptions<AlthesApiOptions> opts,
             CancellationToken ct) =>
         {
@@ -33,6 +34,18 @@ public static class SystemEndpoints
                 llmReachable = false;
             }
 
+            bool comfyUiReachable;
+            try
+            {
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(2));
+                comfyUiReachable = await imageGenerator.IsHealthyAsync(timeoutCts.Token);
+            }
+            catch
+            {
+                comfyUiReachable = false;
+            }
+
             return Results.Ok(new SystemHealthDto
             {
                 Status = "ok",
@@ -41,6 +54,8 @@ public static class SystemEndpoints
                 LlmProvider = cfg.LlmProvider,
                 LlmBaseUrl = cfg.LlmBaseUrl,
                 DefaultModel = cfg.DefaultModel,
+                ComfyUiReachable = comfyUiReachable,
+                ComfyUiBaseUrl = cfg.ComfyUiBaseUrl,
                 CurrentWorkload = coordinator.CurrentWorkload.ToString(),
                 CharacterCount = characters.Count,
                 ProtagonistCount = characters.Count(c => c.IsProtagonist),

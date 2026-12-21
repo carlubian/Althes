@@ -16,6 +16,8 @@ export interface SystemHealth {
   llmProvider: string;
   llmBaseUrl: string;
   defaultModel: string;
+  comfyUiReachable: boolean;
+  comfyUiBaseUrl: string;
   currentWorkload: string;
   characterCount: number;
   protagonistCount: number;
@@ -64,6 +66,7 @@ export interface LocationDto {
   description: string;
   atmosphere: string;
   notableElements: string;
+  referenceImagePath: string | null;
   tags: string[];
   createdAt: string;
   updatedAt: string;
@@ -133,6 +136,7 @@ export interface StoryLocationDto {
   description: string;
   atmosphere: string;
   notableElements: string;
+  referenceImagePath: string | null;
   discovered: boolean;
   editedByUser: boolean;
   createdAt: string;
@@ -312,6 +316,7 @@ export interface PlayStateDto {
   canReopenLatest: boolean;
   nextChapterNumber: number;
   llmReachable: boolean;
+  comfyUiReachable: boolean;
   currentWorkload: string;
   hasPendingReviewDraft: boolean;
 }
@@ -391,4 +396,78 @@ export interface CommitCloseChapterResponse {
   storySoFarPreview: string;
   hiddenChangeCount: number;
   hiddenConflictCount: number;
+}
+
+// ==========================================
+// Milestone 2: Scene Images
+// ==========================================
+
+export type ImageStatus = 'Pending' | 'Generating' | 'Ready' | 'Failed' | 'Cancelled';
+
+export type ImageSwapPhase =
+  | 'SavingKvCache'
+  | 'BuildingVisualPrompt'
+  | 'UnloadingTextModel'
+  | 'GeneratingImage'
+  | 'RestoringTextModel'
+  | 'Completed';
+
+export interface GenerateTurnImageRequest {
+  aspectRatio?: 'landscape' | 'square';
+  seed?: number;
+  steps?: number;
+}
+
+export interface ImagePhaseEvent {
+  phase: ImageSwapPhase | string;
+  message: string;
+}
+
+export interface ImagePromptReferenceDto {
+  role: string;
+  entityId: string;
+  entityName: string;
+  relativePath: string;
+  megapixels: number;
+}
+
+export interface ImagePromptEvent {
+  imageId: string;
+  englishPrompt: string;
+  selectedCastMemberIds: string[];
+  selectedLocationId: string | null;
+  useNsfwLora: boolean;
+  width: number;
+  height: number;
+  reasoning: string;
+  references: ImagePromptReferenceDto[];
+}
+
+export interface ImageProgressEvent {
+  stage: string;
+  currentStep: number | null;
+  totalSteps: number | null;
+  message: string | null;
+}
+
+export interface StoryImageDto {
+  id: string;
+  storyId: string;
+  turnId: string;
+  filePath: string;
+  visualStyle: string;
+  prompt: string;
+  model: string;
+  castMemberIds: string[];
+  storyLocationId: string | null;
+  seed: number | null;
+  workflowName: string;
+  referenceImages: string[];
+  width: number | null;
+  height: number | null;
+  useNsfwLora: boolean;
+  durationMs: number | null;
+  errorMessage: string | null;
+  status: ImageStatus;
+  createdAt: string;
 }

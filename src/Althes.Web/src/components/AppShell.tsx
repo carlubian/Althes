@@ -97,6 +97,10 @@ export function AppShell() {
             <div className="al-status-meta" title={health?.defaultModel ?? ''}>
               {health ? `${health.llmProvider} · ${health.defaultModel}` : 'Comprobando API...'}
             </div>
+            <div className="al-status-row" style={{ marginTop: 4 }}>
+              <span className={`al-status-dot ${health?.comfyUiReachable ? 'al-status-dot--ok' : 'al-status-dot--warn'}`} />
+              <span>{health?.comfyUiReachable ? 'ComfyUI conectado' : 'ComfyUI sin conexión'}</span>
+            </div>
             <div className="al-status-meta" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <Compass size={12} />
               <span>
@@ -117,7 +121,7 @@ export function AppShell() {
               <h1>{pageMeta.title}</h1>
             </div>
             <div className="al-topbar__actions">
-              <span className="al-badge al-badge--aqua">Milestone 1</span>
+              <span className="al-badge al-badge--aqua">Milestone 2</span>
             </div>
           </header>
 

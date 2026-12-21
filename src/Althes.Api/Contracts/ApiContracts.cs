@@ -14,6 +14,8 @@ public sealed record SystemHealthDto
     public required string LlmProvider { get; init; }
     public required string LlmBaseUrl { get; init; }
     public required string DefaultModel { get; init; }
+    public bool ComfyUiReachable { get; init; }
+    public string ComfyUiBaseUrl { get; init; } = string.Empty;
     public required string CurrentWorkload { get; init; }
     public required int CharacterCount { get; init; }
     public required int ProtagonistCount { get; init; }

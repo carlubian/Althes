@@ -88,6 +88,7 @@ builder.Services.AddSingleton<StoryGoalGenerator>();
 builder.Services.AddSingleton<VisualPromptBuilder>();
 builder.Services.AddSingleton<ChapterSessionEngine>();
 builder.Services.AddSingleton<PlaySessionManager>();
+builder.Services.AddSingleton<ImageGenerationTracker>();
 
 var app = builder.Build();
 
@@ -105,6 +106,7 @@ api.MapLibraryEndpoints();
 api.MapStoryEndpoints();
 api.MapManageStoryEndpoints();
 api.MapPlayEndpoints();
+api.MapImageEndpoints();
 
 // SPA fallback for built frontend when served from wwwroot
 app.MapFallbackToFile("index.html");

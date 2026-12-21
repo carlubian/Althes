@@ -49,6 +49,7 @@ public sealed record PlayStateDto
     public bool CanReopenLatest { get; init; }
     public int NextChapterNumber { get; init; }
     public bool LlmReachable { get; init; }
+    public bool ComfyUiReachable { get; init; }
     public string CurrentWorkload { get; init; } = "Idle";
     public bool HasPendingReviewDraft { get; init; }
 }
