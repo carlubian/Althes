@@ -146,6 +146,7 @@ public sealed class VisualPromptBuilder
             3. CRITICAL IDENTITY RULE FOR PORTRAIT REFERENCES:
                - Characters with `hasPortrait=true` will be passed as ReferenceLatent images in the exact order you list them (first portrait-backed character = "the first reference image", second portrait-backed character = "the second reference image").
                - When a selected character has `hasPortrait=true`, DO NOT re-describe their facial features, eye color, hair color, hairstyle, or age in `englishPrompt` (text adjectives compete with the reference image and cause facial drift). Instead, refer to them explicitly as "the exact same person from the first reference image, keeping their exact face and hair unchanged" (and "the second reference image" if two portrait-backed characters are selected), and describe ONLY their pose, clothing, expression, gesture, interaction, lighting, and framing.
+               - When two characters appear together, anchor them spatially (e.g. left vs. right) with distinct clothing colors and prefer a medium or medium close-up shot so both faces stay clear and unmistakable.
                - When a selected character has `hasPortrait=false`, briefly include their key physical appearance from the list.
             4. LOCATION REFERENCE RULE:
                - If the selected location has `hasReferencePhoto=true`, refer to "the exact setting from the reference location image" and describe camera angle, depth of field, time of day, and lighting rather than inventing conflicting architecture.

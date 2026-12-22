@@ -18,9 +18,9 @@ public sealed record BuiltComfyWorkflow(
     bool UseNsfwLora);
 
 /// <summary>
-/// Builds flat ComfyUI /prompt API graphs for Flux.2 Klein 9B using 100% comfy-core nodes
-/// (matching the Phase 0 validated Althes-Test-Flow recipe: 0..3 chained ReferenceLatent,
-/// 1.0 MP character portraits, 0.5 MP location references, dynamic NSFW LoRA &amp; CFG).
+/// Builds flat ComfyUI /prompt API graphs for Flux.2 Klein 9B / 9B-KV using 100% comfy-core nodes
+/// (0..3 chained ReferenceLatent, 1.0 MP character portraits, 0.5 MP location references,
+/// optional FluxKVCache and optional consistency/NSFW LoRAs).
 /// </summary>
 public static class Flux2KleinWorkflowBuilder
 {
@@ -74,6 +74,7 @@ public static class Flux2KleinWorkflowBuilder
         var clipNegRef = NodeOutput("2", 0);
 
         int nextLoraId = 10;
+        bool nsfwLoraApplied = false;
         if (request.UseNsfwLora
             && !string.IsNullOrWhiteSpace(options.NsfwLoraName)
             && options.NsfwLoraStrength > 0)
@@ -94,6 +95,7 @@ public static class Flux2KleinWorkflowBuilder
             };
             modelRef = NodeOutput(nid, 0);
             clipPosRef = NodeOutput(nid, 1);
+            nsfwLoraApplied = true;
         }
 
         if (!string.IsNullOrWhiteSpace(options.ConsistencyLoraName)
@@ -115,6 +117,19 @@ public static class Flux2KleinWorkflowBuilder
             };
             modelRef = NodeOutput(nid, 0);
             clipPosRef = NodeOutput(nid, 1);
+        }
+
+        if (options.UseKvCache)
+        {
+            graph["15"] = new JsonObject
+            {
+                ["class_type"] = "FluxKVCache",
+                ["inputs"] = new JsonObject
+                {
+                    ["model"] = modelRef
+                }
+            };
+            modelRef = NodeOutput("15", 0);
         }
 
         graph["20"] = new JsonObject
@@ -299,7 +314,7 @@ public static class Flux2KleinWorkflowBuilder
             height,
             steps,
             cfg,
-            request.UseNsfwLora);
+            nsfwLoraApplied);
     }
 
     private static JsonArray NodeOutput(string nodeId, int slot) => [nodeId, slot];

@@ -55,17 +55,18 @@ public sealed record ImageGenerationResult
 public sealed record ComfyUiOptions
 {
     public string BaseUrl { get; init; } = "http://127.0.0.1:8188";
-    public string WorkflowName { get; init; } = "flux2-klein-9b-realistic";
-    public string UnetName { get; init; } = "flux2Klein_9b.safetensors";
+    public string WorkflowName { get; init; } = "flux2-klein-9b-kv-realistic";
+    public string UnetName { get; init; } = "flux-2-klein-9b-kv.safetensors";
     public string ClipName { get; init; } = "qwen_3_8b_fp8mixed.safetensors";
     public string VaeName { get; init; } = "flux2-vae.safetensors";
-    public string? NsfwLoraName { get; init; } = "Flux Klein - NSFW v2.safetensors";
-    public double NsfwLoraStrength { get; init; } = 0.5;
-    public string? ConsistencyLoraName { get; init; } = "Flux2-Klein-9B-consistency-V2.safetensors";
-    public double ConsistencyLoraStrength { get; init; } = 0.5;
-    public double NormalCfg { get; init; } = 4.0;
-    public double NsfwCfg { get; init; } = 3.5;
-    public int DefaultSteps { get; init; } = 20;
+    public bool UseKvCache { get; init; } = true;
+    public string? NsfwLoraName { get; init; }
+    public double NsfwLoraStrength { get; init; }
+    public string? ConsistencyLoraName { get; init; }
+    public double ConsistencyLoraStrength { get; init; }
+    public double NormalCfg { get; init; } = 1.0;
+    public double NsfwCfg { get; init; } = 1.0;
+    public int DefaultSteps { get; init; } = 4;
     public double CharacterReferenceMegapixels { get; init; } = 1.0;
     public double LocationReferenceMegapixels { get; init; } = 0.5;
     public int MaxReferences { get; init; } = 3;

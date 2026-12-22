@@ -14,7 +14,7 @@ public class ComfyUiClientTests
     }
 
     [Fact]
-    public void Flux2KleinWorkflowBuilder_NormalScene_SkipsNsfwLoraAndUsesCfg4AndScaledRefs()
+    public void Flux2KleinWorkflowBuilder_DefaultKvConfig_UsesKvCache4StepsCfg1NoLorasAndScaledRefs()
     {
         var opts = new ComfyUiOptions();
         var req = new ImageGenerationRequest
@@ -35,13 +35,17 @@ public class ComfyUiClientTests
         var built = Flux2KleinWorkflowBuilder.Build(req, refs, opts);
 
         Assert.Equal(71001, built.Seed);
-        Assert.Equal(4.0, built.Cfg);
+        Assert.Equal(4, built.Steps);
+        Assert.Equal(1.0, built.Cfg);
         Assert.False(built.UseNsfwLora);
 
-        // Only consistency LoRA (node 10), no NSFW LoRA (no node 11)
-        Assert.Equal("LoraLoader", built.Graph["10"]!["class_type"]!.GetValue<string>());
-        Assert.Equal(opts.ConsistencyLoraName, built.Graph["10"]!["inputs"]!["lora_name"]!.GetValue<string>());
+        // Default KV config uses flux-2-klein-9b-kv + FluxKVCache (node 15) and no LoRAs
+        Assert.Equal("flux-2-klein-9b-kv.safetensors", built.Graph["1"]!["inputs"]!["unet_name"]!.GetValue<string>());
+        Assert.Null(built.Graph["10"]);
         Assert.Null(built.Graph["11"]);
+        Assert.Equal("FluxKVCache", built.Graph["15"]!["class_type"]!.GetValue<string>());
+        Assert.Equal("1", built.Graph["15"]!["inputs"]!["model"]![0]!.GetValue<string>());
+        Assert.Equal("15", built.Graph["84"]!["inputs"]!["model"]![0]!.GetValue<string>());
 
         // Reference 0 (portrait) at 1.0 MP, Reference 1 (location) at 0.5 MP
         Assert.Equal("althes/ana.png", built.Graph["30"]!["inputs"]!["image"]!.GetValue<string>());
@@ -52,13 +56,21 @@ public class ComfyUiClientTests
         // Decoupled resolution on EmptyFlux2LatentImage (80) and Flux2Scheduler (83)
         Assert.Equal(1152, built.Graph["80"]!["inputs"]!["width"]!.GetValue<int>());
         Assert.Equal(768, built.Graph["80"]!["inputs"]!["height"]!.GetValue<int>());
-        Assert.Equal(4.0, built.Graph["84"]!["inputs"]!["cfg"]!.GetValue<double>());
+        Assert.Equal(4, built.Graph["83"]!["inputs"]!["steps"]!.GetValue<int>());
+        Assert.Equal(1.0, built.Graph["84"]!["inputs"]!["cfg"]!.GetValue<double>());
     }
 
     [Fact]
-    public void Flux2KleinWorkflowBuilder_NsfwScene_EnablesNsfwLoraAt05AndCfg35AndCapsAt3Refs()
+    public void Flux2KleinWorkflowBuilder_OptionalLorasAndRefCap_ChainsLorasIntoKvCacheAndCapsAt3Refs()
     {
-        var opts = new ComfyUiOptions();
+        var opts = new ComfyUiOptions
+        {
+            NsfwLoraName = "Flux Klein - NSFW v2.safetensors",
+            NsfwLoraStrength = 0.5,
+            ConsistencyLoraName = "f2k_9B_lcs_consist_20260415.safetensors",
+            ConsistencyLoraStrength = 0.7,
+            NsfwCfg = 1.0
+        };
         var req = new ImageGenerationRequest
         {
             Prompt = "mature scene",
@@ -76,10 +88,12 @@ public class ComfyUiClientTests
 
         var built = Flux2KleinWorkflowBuilder.Build(req, refs, opts);
 
-        Assert.Equal(3.5, built.Cfg);
+        Assert.Equal(1.0, built.Cfg);
+        Assert.True(built.UseNsfwLora);
         Assert.Equal(opts.NsfwLoraName, built.Graph["10"]!["inputs"]!["lora_name"]!.GetValue<string>());
         Assert.Equal(0.5, built.Graph["10"]!["inputs"]!["strength_model"]!.GetValue<double>());
         Assert.Equal(opts.ConsistencyLoraName, built.Graph["11"]!["inputs"]!["lora_name"]!.GetValue<string>());
+        Assert.Equal("11", built.Graph["15"]!["inputs"]!["model"]![0]!.GetValue<string>());
 
         Assert.NotNull(built.Graph["50"]); // 3rd ref (index 2)
         Assert.Null(built.Graph["60"]);    // 4th ref ignored
